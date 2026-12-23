@@ -2212,7 +2212,8 @@ pub(crate) mod tests {
             .expect_err("over-declared row-group count must be rejected")
             .to_string();
         assert!(
-            err.contains("Thrift list declares 1024 elements"),
+            err.contains("Thrift list declares 1024 elements")
+                && err.contains("bytes of input remaining"),
             "expected a remaining-input bound error, got: {err}"
         );
     }
