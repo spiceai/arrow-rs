@@ -1,19 +1,6 @@
-// Licensed to the Apache Software Foundation (ASF) under one
-// or more contributor license agreements.  See the NOTICE file
-// distributed with this work for additional information
-// regarding copyright ownership.  The ASF licenses this file
-// to you under the Apache License, Version 2.0 (the
-// "License"); you may not use this file except in compliance
-// with the License.  You may obtain a copy of the License at
-//
-//   http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing,
-// software distributed under the License is distributed on an
-// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
-// KIND, either express or implied.  See the License for the
-// specific language governing permissions and limitations
-// under the License.
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: See the NOTICE file distributed with this work for additional information regarding copyright ownership
+// SPDX-FileContributor: Licensed to the Apache Software Foundation (ASF) under one or more contributor license agreements
 
 use crate::{IntervalDayTime, IntervalMonthDayNano, i256};
 use half::f16;
@@ -21,6 +8,9 @@ use half::f16;
 mod private {
     pub trait Sealed {}
 }
+
+// Required so that `[T]` satisfies the `Sealed` supertrait of `ToByteSlice`.
+impl<T: ArrowNativeType> private::Sealed for [T] {}
 
 /// Trait expressing a Rust type that has the same in-memory representation as
 /// Arrow.
@@ -265,7 +255,7 @@ impl ArrowNativeType for IntervalDayTime {
 }
 
 /// Allows conversion from supported Arrow types to a byte slice.
-pub trait ToByteSlice {
+pub trait ToByteSlice: private::Sealed {
     /// Converts this instance into a byte slice
     fn to_byte_slice(&self) -> &[u8];
 }
@@ -273,7 +263,7 @@ pub trait ToByteSlice {
 impl<T: ArrowNativeType> ToByteSlice for [T] {
     #[inline]
     fn to_byte_slice(&self) -> &[u8] {
-        let raw_ptr = self.as_ptr() as *const u8;
+        let raw_ptr = self.as_ptr().cast::<u8>();
         unsafe { std::slice::from_raw_parts(raw_ptr, std::mem::size_of_val(self)) }
     }
 }
@@ -281,7 +271,7 @@ impl<T: ArrowNativeType> ToByteSlice for [T] {
 impl<T: ArrowNativeType> ToByteSlice for T {
     #[inline]
     fn to_byte_slice(&self) -> &[u8] {
-        let raw_ptr = self as *const T as *const u8;
+        let raw_ptr = std::ptr::from_ref::<T>(self).cast::<u8>();
         unsafe { std::slice::from_raw_parts(raw_ptr, std::mem::size_of::<T>()) }
     }
 }

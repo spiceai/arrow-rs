@@ -1,19 +1,6 @@
-// Licensed to the Apache Software Foundation (ASF) under one
-// or more contributor license agreements.  See the NOTICE file
-// distributed with this work for additional information
-// regarding copyright ownership.  The ASF licenses this file
-// to you under the Apache License, Version 2.0 (the
-// "License"); you may not use this file except in compliance
-// with the License.  You may obtain a copy of the License at
-//
-//   http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing,
-// software distributed under the License is distributed on an
-// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
-// KIND, either express or implied.  See the License for the
-// specific language governing permissions and limitations
-// under the License.
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: See the NOTICE file distributed with this work for additional information regarding copyright ownership
+// SPDX-FileContributor: Licensed to the Apache Software Foundation (ASF) under one or more contributor license agreements
 
 use crate::{
     BASIC_TYPE_BITS, BuilderSpecificState, ParentState, ValueBuilder, Variant, VariantBuilderExt,
@@ -24,7 +11,7 @@ use crate::{
 use arrow_schema::ArrowError;
 
 fn array_header(large: bool, offset_size: u8) -> u8 {
-    let large_bit = if large { 1 } else { 0 };
+    let large_bit = u8::from(large);
     (large_bit << (BASIC_TYPE_BITS + 2))
         | ((offset_size - 1) << BASIC_TYPE_BITS)
         | VariantBasicType::Array as u8
@@ -193,7 +180,7 @@ impl<'a, S: BuilderSpecificState> ListBuilder<'a, S> {
     }
 }
 
-impl<'a, S: BuilderSpecificState> VariantBuilderExt for ListBuilder<'a, S> {
+impl<S: BuilderSpecificState> VariantBuilderExt for ListBuilder<'_, S> {
     type State<'s>
         = ListState<'s>
     where
@@ -216,13 +203,13 @@ impl<'a, S: BuilderSpecificState> VariantBuilderExt for ListBuilder<'a, S> {
     }
 }
 
-impl<'a, 'm, 'v, S, V> Extend<V> for ListBuilder<'a, S>
+impl<'m, 'v, S, V> Extend<V> for ListBuilder<'_, S>
 where
     S: BuilderSpecificState,
     V: Into<Variant<'m, 'v>>,
 {
     fn extend<T: IntoIterator<Item = V>>(&mut self, iter: T) {
-        for v in iter.into_iter() {
+        for v in iter {
             self.append_value(v);
         }
     }
@@ -679,8 +666,8 @@ mod tests {
                 }
 
                 {
-                    // the seconde object builder here wants to cover the logic for
-                    // list builder resue the parent buffer.
+                    // the second object builder here wants to cover the logic for
+                    // list builder reuse the parent buffer.
                     let mut inner_object_builder = inner_list_builder.new_object();
                     inner_object_builder.insert("c", "d");
                     inner_object_builder.insert("d", "e");

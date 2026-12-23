@@ -1,19 +1,6 @@
-// Licensed to the Apache Software Foundation (ASF) under one
-// or more contributor license agreements.  See the NOTICE file
-// distributed with this work for additional information
-// regarding copyright ownership.  The ASF licenses this file
-// to you under the Apache License, Version 2.0 (the
-// "License"); you may not use this file except in compliance
-// with the License.  You may obtain a copy of the License at
-//
-//   http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing,
-// software distributed under the License is distributed on an
-// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
-// KIND, either express or implied.  See the License for the
-// specific language governing permissions and limitations
-// under the License.
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: See the NOTICE file distributed with this work for additional information regarding copyright ownership
+// SPDX-FileContributor: Licensed to the Apache Software Foundation (ASF) under one or more contributor license agreements
 
 use super::{_MutableArrayData, ArrayData, Extend};
 use arrow_buffer::{ArrowNativeType, ToByteSlice};
@@ -71,7 +58,8 @@ pub fn extend_nulls(mutable: &mut _MutableArrayData, len: usize) -> Result<(), A
             mutable.child_data[0]
                 .data
                 .buffer1
-                .extend_from_slice(new_value.to_byte_slice());
+                .try_extend_from_slice(new_value.to_byte_slice())
+                .map_err(|e| ArrowError::MemoryError(e.to_string()))?;
         }};
     }
 
@@ -81,7 +69,7 @@ pub fn extend_nulls(mutable: &mut _MutableArrayData, len: usize) -> Result<(), A
         DataType::Int32 => extend_nulls_impl!(i32),
         DataType::Int64 => extend_nulls_impl!(i64),
         _ => panic!("Invalid run end type for RunEndEncoded array: {run_end_type}"),
-    };
+    }
 
     mutable.child_data[0].data.len += 1;
     Ok(())
@@ -253,7 +241,7 @@ pub fn build_extend(array: &ArrayData) -> Extend<'_> {
                 DataType::Int16 => build_and_process_impl!(i16),
                 DataType::Int32 => build_and_process_impl!(i32),
                 DataType::Int64 => build_and_process_impl!(i64),
-                _ => panic!("Invalid run end type for RunEndEncoded array: {dest_run_end_type}",),
+                _ => panic!("Invalid run end type for RunEndEncoded array: {dest_run_end_type}"),
             }
             Ok(())
         },
@@ -270,8 +258,16 @@ mod tests {
     use std::sync::Arc;
 
     fn create_run_array_data(run_ends: Vec<i32>, values: ArrayData) -> ArrayData {
-        let run_ends_field = Arc::new(Field::new("run_ends", DataType::Int32, false));
-        let values_field = Arc::new(Field::new("values", values.data_type().clone(), true));
+        let run_ends_field = Arc::new(Field::new(
+            Field::REE_RUN_ENDS_FIELD_DEFAULT_NAME,
+            DataType::Int32,
+            false,
+        ));
+        let values_field = Arc::new(Field::new(
+            Field::REE_VALUES_FIELD_DEFAULT_NAME,
+            values.data_type().clone(),
+            true,
+        ));
         let data_type = DataType::RunEndEncoded(run_ends_field, values_field);
 
         let last_run_end = if run_ends.is_empty() {
@@ -296,8 +292,16 @@ mod tests {
     }
 
     fn create_run_array_data_int16(run_ends: Vec<i16>, values: ArrayData) -> ArrayData {
-        let run_ends_field = Arc::new(Field::new("run_ends", DataType::Int16, false));
-        let values_field = Arc::new(Field::new("values", values.data_type().clone(), true));
+        let run_ends_field = Arc::new(Field::new(
+            Field::REE_RUN_ENDS_FIELD_DEFAULT_NAME,
+            DataType::Int16,
+            false,
+        ));
+        let values_field = Arc::new(Field::new(
+            Field::REE_VALUES_FIELD_DEFAULT_NAME,
+            values.data_type().clone(),
+            true,
+        ));
         let data_type = DataType::RunEndEncoded(run_ends_field, values_field);
 
         let last_run_end = if run_ends.is_empty() {
@@ -322,8 +326,16 @@ mod tests {
     }
 
     fn create_run_array_data_int64(run_ends: Vec<i64>, values: ArrayData) -> ArrayData {
-        let run_ends_field = Arc::new(Field::new("run_ends", DataType::Int64, false));
-        let values_field = Arc::new(Field::new("values", values.data_type().clone(), true));
+        let run_ends_field = Arc::new(Field::new(
+            Field::REE_RUN_ENDS_FIELD_DEFAULT_NAME,
+            DataType::Int64,
+            false,
+        ));
+        let values_field = Arc::new(Field::new(
+            Field::REE_VALUES_FIELD_DEFAULT_NAME,
+            values.data_type().clone(),
+            true,
+        ));
         let data_type = DataType::RunEndEncoded(run_ends_field, values_field);
 
         let last_run_end = if run_ends.is_empty() {
@@ -706,8 +718,16 @@ mod tests {
     #[test]
     fn test_extend_accounts_for_offset() {
         let dt = DataType::RunEndEncoded(
-            Arc::new(Field::new("run_ends", DataType::Int32, false)),
-            Arc::new(Field::new("values", DataType::Float32, true)),
+            Arc::new(Field::new(
+                Field::REE_RUN_ENDS_FIELD_DEFAULT_NAME,
+                DataType::Int32,
+                false,
+            )),
+            Arc::new(Field::new(
+                Field::REE_VALUES_FIELD_DEFAULT_NAME,
+                DataType::Float32,
+                true,
+            )),
         );
 
         let runs = ArrayData::builder(DataType::Int32)

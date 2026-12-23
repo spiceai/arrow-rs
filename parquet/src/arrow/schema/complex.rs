@@ -1,19 +1,6 @@
-// Licensed to the Apache Software Foundation (ASF) under one
-// or more contributor license agreements.  See the NOTICE file
-// distributed with this work for additional information
-// regarding copyright ownership.  The ASF licenses this file
-// to you under the Apache License, Version 2.0 (the
-// "License"); you may not use this file except in compliance
-// with the License.  You may obtain a copy of the License at
-//
-//   http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing,
-// software distributed under the License is distributed on an
-// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
-// KIND, either express or implied.  See the License for the
-// specific language governing permissions and limitations
-// under the License.
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: See the NOTICE file distributed with this work for additional information regarding copyright ownership
+// SPDX-FileContributor: Licensed to the Apache Software Foundation (ASF) under one or more contributor license agreements
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -85,9 +72,11 @@ impl ParquetField {
         list_data_type: Option<DataType>,
     ) -> Result<Self, ParquetError> {
         let arrow_field = match &list_data_type {
-            Some(DataType::List(field_hint))
-            | Some(DataType::LargeList(field_hint))
-            | Some(DataType::FixedSizeList(field_hint, _)) => Some(field_hint.as_ref()),
+            Some(
+                DataType::List(field_hint)
+                | DataType::LargeList(field_hint)
+                | DataType::FixedSizeList(field_hint, _),
+            ) => Some(field_hint.as_ref()),
             Some(_) => {
                 return Err(general_err!(
                     "Internal error: should be validated earlier that list_data_type is only a type of list"
@@ -493,10 +482,9 @@ impl Visitor {
                         .with_nullable(false),
                 );
                 let value_field = Arc::new(convert_field(map_value, &value, arrow_value, true)?);
-                let field_metadata = match arrow_map {
-                    Some(field) => field.metadata().clone(),
-                    _ => HashMap::default(),
-                };
+                let field_metadata = arrow_map
+                    .map(|field| field.metadata().clone())
+                    .unwrap_or_default();
 
                 let map_field = Field::new_struct(
                     map_key_value.name(),
@@ -748,11 +736,11 @@ fn convert_field(
     match arrow_hint {
         Some(hint) => {
             // If the inferred type is a dictionary, preserve dictionary metadata
-            #[allow(deprecated)]
+            #[expect(deprecated)]
             let field = match (&data_type, hint.dict_id(), hint.dict_is_ordered()) {
                 (DataType::Dictionary(_, _), Some(id), Some(ordered)) =>
                 {
-                    #[allow(deprecated)]
+                    #[expect(deprecated)]
                     Field::new_dict(name, data_type, nullable, id, ordered)
                 }
                 _ => Field::new(name, data_type, nullable),

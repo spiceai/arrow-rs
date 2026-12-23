@@ -1,19 +1,6 @@
-// Licensed to the Apache Software Foundation (ASF) under one
-// or more contributor license agreements.  See the NOTICE file
-// distributed with this work for additional information
-// regarding copyright ownership.  The ASF licenses this file
-// to you under the Apache License, Version 2.0 (the
-// "License"); you may not use this file except in compliance
-// with the License.  You may obtain a copy of the License at
-//
-//   http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing,
-// software distributed under the License is distributed on an
-// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
-// KIND, either express or implied.  See the License for the
-// specific language governing permissions and limitations
-// under the License.
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: See the NOTICE file distributed with this work for additional information regarding copyright ownership
+// SPDX-FileContributor: Licensed to the Apache Software Foundation (ASF) under one or more contributor license agreements
 
 //! Timestamp with an offset in minutes
 //!
@@ -137,7 +124,7 @@ impl ExtensionType for TimestampWithOffset {
     }
 
     fn try_new(data_type: &DataType, _metadata: Self::Metadata) -> Result<Self, ArrowError> {
-        Self.supports_data_type(data_type).map(|_| Self)
+        Self.supports_data_type(data_type).map(|()| Self)
     }
 
     fn validate(data_type: &DataType, _metadata: Self::Metadata) -> Result<(), ArrowError> {
@@ -207,8 +194,16 @@ mod tests {
                 Field::new(
                     OFFSET_FIELD_NAME,
                     DataType::RunEndEncoded(
-                        Arc::new(Field::new("run_ends", run_ends_type, false)),
-                        Arc::new(Field::new("values", DataType::Int16, false)),
+                        Arc::new(Field::new(
+                            Field::REE_RUN_ENDS_FIELD_DEFAULT_NAME,
+                            run_ends_type,
+                            false,
+                        )),
+                        Arc::new(Field::new(
+                            Field::REE_VALUES_FIELD_DEFAULT_NAME,
+                            DataType::Int16,
+                            false,
+                        )),
                     ),
                     false,
                 ),
@@ -307,7 +302,7 @@ mod tests {
     #[should_panic(expected = "Extension type name missing")]
     fn missing_name() {
         let field = make_valid_field_primitive(TimeUnit::Second)
-            .with_metadata([(EXTENSION_TYPE_METADATA_KEY.to_owned(), "".to_owned())].into());
+            .with_metadata([(EXTENSION_TYPE_METADATA_KEY, "")]);
         field.extension_type::<TimestampWithOffset>();
     }
 
@@ -411,8 +406,16 @@ mod tests {
             Field::new(
                 OFFSET_FIELD_NAME,
                 DataType::RunEndEncoded(
-                    Arc::new(Field::new("run_ends", DataType::Boolean, false)),
-                    Arc::new(Field::new("values", DataType::Int16, false)),
+                    Arc::new(Field::new(
+                        Field::REE_RUN_ENDS_FIELD_DEFAULT_NAME,
+                        DataType::Boolean,
+                        false,
+                    )),
+                    Arc::new(Field::new(
+                        Field::REE_VALUES_FIELD_DEFAULT_NAME,
+                        DataType::Int16,
+                        false,
+                    )),
                 ),
                 false,
             ),
@@ -434,8 +437,16 @@ mod tests {
             Field::new(
                 OFFSET_FIELD_NAME,
                 DataType::RunEndEncoded(
-                    Arc::new(Field::new("run_ends", DataType::UInt16, false)),
-                    Arc::new(Field::new("values", DataType::Int32, false)),
+                    Arc::new(Field::new(
+                        Field::REE_RUN_ENDS_FIELD_DEFAULT_NAME,
+                        DataType::UInt16,
+                        false,
+                    )),
+                    Arc::new(Field::new(
+                        Field::REE_VALUES_FIELD_DEFAULT_NAME,
+                        DataType::Int32,
+                        false,
+                    )),
                 ),
                 false,
             ),
@@ -509,28 +520,17 @@ mod tests {
 
     #[test]
     fn no_metadata() {
-        let field = make_valid_field_primitive(TimeUnit::Second).with_metadata(
-            [(
-                EXTENSION_TYPE_NAME_KEY.to_owned(),
-                TimestampWithOffset::NAME.to_owned(),
-            )]
-            .into(),
-        );
+        let field = make_valid_field_primitive(TimeUnit::Second)
+            .with_metadata([(EXTENSION_TYPE_NAME_KEY, TimestampWithOffset::NAME)]);
         field.extension_type::<TimestampWithOffset>();
     }
 
     #[test]
     fn empty_metadata() {
-        let field = make_valid_field_primitive(TimeUnit::Second).with_metadata(
-            [
-                (
-                    EXTENSION_TYPE_NAME_KEY.to_owned(),
-                    TimestampWithOffset::NAME.to_owned(),
-                ),
-                (EXTENSION_TYPE_METADATA_KEY.to_owned(), String::new()),
-            ]
-            .into(),
-        );
+        let field = make_valid_field_primitive(TimeUnit::Second).with_metadata([
+            (EXTENSION_TYPE_NAME_KEY, TimestampWithOffset::NAME),
+            (EXTENSION_TYPE_METADATA_KEY, ""),
+        ]);
         field.extension_type::<TimestampWithOffset>();
     }
 }

@@ -1,19 +1,6 @@
-// Licensed to the Apache Software Foundation (ASF) under one
-// or more contributor license agreements.  See the NOTICE file
-// distributed with this work for additional information
-// regarding copyright ownership.  The ASF licenses this file
-// to you under the Apache License, Version 2.0 (the
-// "License"); you may not use this file except in compliance
-// with the License.  You may obtain a copy of the License at
-//
-//   http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing,
-// software distributed under the License is distributed on an
-// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
-// KIND, either express or implied.  See the License for the
-// specific language governing permissions and limitations
-// under the License.
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: See the NOTICE file distributed with this work for additional information regarding copyright ownership
+// SPDX-FileContributor: Licensed to the Apache Software Foundation (ASF) under one or more contributor license agreements
 
 use crate::types::GenericStringType;
 use crate::{GenericBinaryArray, GenericByteArray, GenericListArray, OffsetSizeTrait};
@@ -502,6 +489,29 @@ mod tests {
         builder.append(true);
         let list = builder.finish();
         let _ = StringArray::from(list);
+    }
+
+    #[test]
+    fn test_string_array_invalid_bytes_outside_offsets() {
+        // Only the bytes that the offsets span need to be valid UTF-8, as in a
+        // slice of a larger array
+        let values = Buffer::from_slice_ref(b"\xFFa\xC3\xA9\xFF");
+        let offsets = OffsetBuffer::new(vec![1, 2, 4].into());
+        let string = StringArray::try_new(offsets, values.clone(), None).unwrap();
+        assert_eq!(string, StringArray::from(vec!["a", "é"]));
+
+        let offsets = OffsetBuffer::new(vec![1, 3, 4].into());
+        let err = StringArray::try_new(offsets, values, None).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "Invalid argument error: Split UTF-8 codepoint at offset 3"
+        );
+
+        // An empty value whose offset is inside a character, in a values buffer
+        // that is valid UTF-8 as a whole. ArrayData validation must agree.
+        let offsets = OffsetBuffer::new(vec![1, 1].into());
+        let string = StringArray::try_new(offsets, Buffer::from_slice_ref("é"), None).unwrap();
+        string.to_data().validate_full().unwrap();
     }
 
     #[test]

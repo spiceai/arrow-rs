@@ -1,19 +1,6 @@
-// Licensed to the Apache Software Foundation (ASF) under one
-// or more contributor license agreements.  See the NOTICE file
-// distributed with this work for additional information
-// regarding copyright ownership.  The ASF licenses this file
-// to you under the Apache License, Version 2.0 (the
-// "License"); you may not use this file except in compliance
-// with the License.  You may obtain a copy of the License at
-//
-//   http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing,
-// software distributed under the License is distributed on an
-// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
-// KIND, either express or implied.  See the License for the
-// specific language governing permissions and limitations
-// under the License.
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: See the NOTICE file distributed with this work for additional information regarding copyright ownership
+// SPDX-FileContributor: Licensed to the Apache Software Foundation (ASF) under one or more contributor license agreements
 
 //! Defines filter kernels
 
@@ -26,6 +13,7 @@ use arrow_array::types::{
     ArrowDictionaryKeyType, ArrowPrimitiveType, ByteArrayType, ByteViewType, RunEndIndexType,
 };
 use arrow_array::*;
+use arrow_buffer::bit_chunk_iterator::BitChunks;
 use arrow_buffer::{
     ArrowNativeType, BooleanBuffer, NullBuffer, OffsetBuffer, RunEndBuffer, ScalarBuffer, bit_util,
 };
@@ -72,6 +60,7 @@ impl<'a> From<&'a BooleanBuffer> for SlicesIterator<'a> {
 impl Iterator for SlicesIterator<'_> {
     type Item = (usize, usize);
 
+    #[inline]
     fn next(&mut self) -> Option<Self::Item> {
         self.0.next()
     }
@@ -173,12 +162,18 @@ pub fn prep_null_mask_filter(filter: &BooleanArray) -> BooleanArray {
 /// Returns a filtered `values` [`Array`] where the corresponding elements of
 /// `predicate` are `true`.
 ///
+/// `predicate` may be shorter than `values`. Rows beyond the end of `predicate`
+/// are not selected.
+///
 /// If multiple arrays (or record batches) need to be filtered using the same predicate array,
 /// consider using [FilterBuilder] to create a single [FilterPredicate] and then
 /// calling [FilterPredicate::filter_record_batch].
 ///
 /// In contrast to this function, it is then the responsibility of the caller
 /// to use [FilterBuilder::optimize] if appropriate.
+///
+/// If the number of rows that `predicate` selects is already known,
+/// [`FilterBuilder::with_count`] avoids counting them again.
 ///
 /// # See also
 /// * [`FilterBuilder`] for more control over the filtering process.
@@ -193,10 +188,11 @@ pub fn prep_null_mask_filter(filter: &BooleanArray) -> BooleanArray {
 /// # use arrow_array::{Int32Array, BooleanArray};
 /// # use arrow_select::filter::filter;
 /// let array = Int32Array::from(vec![5, 6, 7, 8, 9]);
-/// let filter_array = BooleanArray::from(vec![true, false, false, true, false]);
+/// // Rows beyond the end of the predicate are not selected.
+/// let filter_array = BooleanArray::from(vec![true, false, true]);
 /// let c = filter(&array, &filter_array).unwrap();
 /// let c = c.as_any().downcast_ref::<Int32Array>().unwrap();
-/// assert_eq!(c, &Int32Array::from(vec![5, 8]));
+/// assert_eq!(c, &Int32Array::from(vec![5, 7]));
 /// ```
 pub fn filter(values: &dyn Array, predicate: &BooleanArray) -> Result<ArrayRef, ArrowError> {
     let mut filter_builder = FilterBuilder::new(predicate);
@@ -217,11 +213,17 @@ pub fn filter(values: &dyn Array, predicate: &BooleanArray) -> Result<ArrayRef, 
 ///
 /// This is the equivalent of calling [filter] on each column of the [RecordBatch].
 ///
+/// `predicate` may be shorter than the batch. Rows beyond the end of `predicate`
+/// are not selected.
+///
 /// If multiple record batches (or arrays) need to be filtered using the same predicate array,
 /// consider using [FilterBuilder] to create a single [FilterPredicate] and then
 /// calling [FilterPredicate::filter_record_batch].
 /// In contrast to this function, it is then the responsibility of the caller
 /// to use [FilterBuilder::optimize] if appropriate.
+///
+/// If the number of rows that `predicate` selects is already known,
+/// [`FilterBuilder::with_count`] avoids counting them again.
 pub fn filter_record_batch(
     record_batch: &RecordBatch,
     predicate: &BooleanArray,
@@ -247,33 +249,62 @@ pub fn filter_record_batch(
 #[derive(Debug)]
 pub struct FilterBuilder {
     filter: BooleanArray,
-    count: usize,
-    strategy: IterationStrategy,
+    /// The number of rows `filter` selects, if provided by [`Self::with_count`]
+    count: Option<usize>,
+    optimize: bool,
 }
 
 impl FilterBuilder {
     /// Create a new [`FilterBuilder`] that can be used to construct a [`FilterPredicate`]
     pub fn new(filter: &BooleanArray) -> Self {
-        Self::new_with_count(filter, filter.true_count())
-    }
-
-    pub(crate) fn new_with_count(filter: &BooleanArray, count: usize) -> Self {
         let filter = match filter.null_count() {
             0 => filter.clone(),
             _ => prep_null_mask_filter(filter),
         };
 
-        let strategy = IterationStrategy::default_strategy(filter.len(), count);
-
         Self {
             filter,
-            count,
-            strategy,
+            count: None,
+            optimize: false,
         }
     }
 
-    /// Compute an optimized representation of the provided `filter` mask that can be
-    /// applied to an array more quickly.
+    /// Set the number of rows that the filter selects, so that [`Self::build`]
+    /// does not have to count them.
+    ///
+    /// Callers that build a mask row by row, or derive it from a validity
+    /// buffer with a cached null count, often already hold this number.
+    ///
+    /// # Safety
+    ///
+    /// `count` must equal [`BooleanArray::true_count`] of the filter passed to
+    /// [`Self::new`]: the number of `true` values that are not null.
+    ///
+    /// # Example
+    /// ```
+    /// # use arrow_array::{BooleanArray, Int32Array};
+    /// # use arrow_select::filter::FilterBuilder;
+    /// let values = Int32Array::from(vec![1, 2, 3, 4]);
+    /// let mask = BooleanArray::from(vec![Some(true), None, Some(true), Some(false)]);
+    /// // The null is not selected, so the mask selects two rows.
+    /// // SAFETY: the count matches the mask.
+    /// let predicate = unsafe { FilterBuilder::new(&mask).with_count(2) }.build();
+    /// assert_eq!(predicate.count(), 2);
+    /// let filtered = predicate.filter(&values).unwrap();
+    /// assert_eq!(filtered.as_ref(), &Int32Array::from(vec![1, 3]));
+    /// ```
+    pub unsafe fn with_count(mut self, count: usize) -> Self {
+        debug_assert_eq!(
+            count,
+            self.filter.true_count(),
+            "count must match the number of rows the filter selects"
+        );
+        self.count = Some(count);
+        self
+    }
+
+    /// Compute an optimized representation of the provided `filter` mask in
+    /// [`Self::build`], so that it can be applied to an array more quickly.
     ///
     /// When filtering multiple arrays (e.g. a [`RecordBatch`] or a
     /// [`StructArray`] with multiple fields), optimizing the filter can provide
@@ -283,17 +314,7 @@ impl FilterBuilder {
     /// than the original mask, so it is often faster to filter a single array,
     /// without filter optimization.
     pub fn optimize(mut self) -> Self {
-        match self.strategy {
-            IterationStrategy::SlicesIterator => {
-                let slices = SlicesIterator::new(&self.filter).collect();
-                self.strategy = IterationStrategy::Slices(slices)
-            }
-            IterationStrategy::IndexIterator => {
-                let indices = IndexIterator::new(&self.filter, self.count).collect();
-                self.strategy = IterationStrategy::Indices(indices)
-            }
-            _ => {}
-        }
+        self.optimize = true;
         self
     }
 
@@ -315,10 +336,26 @@ impl FilterBuilder {
 
     /// Construct the final `FilterPredicate`
     pub fn build(self) -> FilterPredicate {
+        let count = self.count.unwrap_or_else(|| self.filter.true_count());
+        let mut strategy = IterationStrategy::default_strategy(self.filter.len(), count);
+        if self.optimize {
+            match strategy {
+                IterationStrategy::SlicesIterator => {
+                    let slices = SlicesIterator::new(&self.filter).collect();
+                    strategy = IterationStrategy::Slices(slices)
+                }
+                IterationStrategy::IndexIterator => {
+                    let indices = IndexIterator::new(&self.filter, count).collect();
+                    strategy = IterationStrategy::Indices(indices)
+                }
+                _ => {}
+            }
+        }
+
         FilterPredicate {
             filter: self.filter,
-            count: self.count,
-            strategy: self.strategy,
+            count,
+            strategy,
         }
     }
 }
@@ -365,10 +402,18 @@ impl IterationStrategy {
 }
 
 /// Borrowed description of which rows a [`FilterPredicate`] selects.
+///
+/// This is used for filtering multiple arrays with the same predicate without
+/// having to clone the predicate's internal data structures (e.g. the list of
+/// indices or slices).
 pub(crate) enum FilterSelection<'a> {
+    /// No rows are selected
     None,
+    /// All `len` rows are selected
     All { len: usize },
+    /// Iterator of `(start, end)` slices, each a run of contiguous selected rows
     Slices(FilterSlices<'a>),
+    /// Iterator of the indices of the selected rows
     Indices(FilterIndices<'a>),
 }
 
@@ -378,7 +423,9 @@ pub(crate) type FilterSlices<'a> =
 pub(crate) type FilterIndices<'a> =
     FilterIterator<std::iter::Copied<std::slice::Iter<'a, usize>>, IndexIterator<'a>>;
 
-/// Holds either materialized rows or a lazy iterator.
+/// Internal implementation of [`FilterSelection`] that holds either an iterator
+/// over a precomputed (materialized) list of rows, or a lazy iterator that
+/// derives the selected rows from the predicate on the fly.
 ///
 /// This does not implement [`Iterator`] on purpose. Callers use
 /// [`Self::for_each`] or [`Self::try_for_each`] so the enum is matched once
@@ -393,6 +440,7 @@ where
     M: Iterator,
     I: Iterator<Item = M::Item>,
 {
+    /// Call the infallible function `f` for each item in this [`FilterIterator`]
     pub(crate) fn for_each<F>(self, f: F)
     where
         F: FnMut(M::Item),
@@ -403,6 +451,8 @@ where
         }
     }
 
+    /// Call the fallible function `f` for each item in this [`FilterIterator`],
+    /// stopping and returning the error if `f` returns `Err`.
     pub(crate) fn try_for_each<F, E>(self, mut f: F) -> Result<(), E>
     where
         F: FnMut(M::Item) -> Result<(), E>,
@@ -429,11 +479,14 @@ where
 pub struct FilterPredicate {
     filter: BooleanArray,
     count: usize,
+    /// Precomputed strategy for iterating over the selected rows of this predicate
     strategy: IterationStrategy,
 }
 
 impl FilterPredicate {
     /// Selects rows from `values` based on this [`FilterPredicate`]
+    ///
+    /// This predicate may be shorter than `values`. Rows beyond its length are not selected.
     pub fn filter(&self, values: &dyn Array) -> Result<ArrayRef, ArrowError> {
         filter_array(values, self)
     }
@@ -442,6 +495,8 @@ impl FilterPredicate {
     /// [`FilterPredicate`].
     ///
     /// This is the equivalent of calling [filter] on each column of the [`RecordBatch`].
+    ///
+    /// This predicate may be shorter than the batch. Rows beyond its length are not selected.
     pub fn filter_record_batch(
         &self,
         record_batch: &RecordBatch,
@@ -468,6 +523,24 @@ impl FilterPredicate {
         self.count
     }
 
+    /// Length of the filter mask, including rows that are not selected
+    pub(crate) fn filter_len(&self) -> usize {
+        self.filter.len()
+    }
+
+    /// Returns the normalized filter mask, with nulls replaced by `false`.
+    pub(crate) fn filter_mask(&self) -> &BooleanBuffer {
+        self.filter.values()
+    }
+
+    /// Returns whether bit filtering should gather precomputed indices instead of compressing.
+    pub(crate) fn uses_sparse_indices(&self) -> bool {
+        self.count <= self.filter.len() / 64
+            && matches!(self.strategy, IterationStrategy::Indices(_))
+    }
+
+    /// Return a [`FilterSelection`] for iterating over the rows selected by
+    /// this [`FilterPredicate`].
     pub(crate) fn selection(&self) -> FilterSelection<'_> {
         match &self.strategy {
             IterationStrategy::None => FilterSelection::None,
@@ -568,7 +641,10 @@ fn filter_array(values: &dyn Array, predicate: &FilterPredicate) -> Result<Array
                 Ok(Arc::new(filter_byte_view(values.as_binary_view(), predicate)))
             }
             DataType::FixedSizeBinary(_) => {
-                Ok(Arc::new(filter_fixed_size_binary(values.as_fixed_size_binary(), predicate)))
+                Ok(Arc::new(filter_fixed_size_binary(
+                    values.as_fixed_size_binary(),
+                    predicate,
+                )?))
             }
             DataType::ListView(_) => {
                 Ok(Arc::new(filter_list_view::<i32>(values.as_list_view(), predicate)))
@@ -595,11 +671,11 @@ fn filter_array(values: &dyn Array, predicate: &FilterPredicate) -> Result<Array
             _ => {
                 let data = values.to_data();
                 // fallback to using MutableArrayData
-                let mut mutable = MutableArrayData::new(
+                let mut mutable = MutableArrayData::try_new(
                     vec![&data],
                     false,
                     predicate.count,
-                );
+                )?;
 
                 match &predicate.strategy {
                     IterationStrategy::Slices(slices) => {
@@ -674,8 +750,26 @@ where
     RunArray::try_new(&run_ends, &values)
 }
 
-/// Filter the packed bitmask `buffer`, with `predicate` starting at bit offset `offset`
+/// Filter the packed bitmask `buffer` with `predicate`, choosing between the
+/// strategy-based and compress-based kernels by filter density
 fn filter_bits(buffer: &BooleanBuffer, predicate: &FilterPredicate) -> Buffer {
+    // Compressing scans the whole mask a word at a time, so it loses to the
+    // slices strategies once fewer than one bit per word is dropped, and to
+    // precomputed `Indices` once fewer than one bit per word is kept. The lazy
+    // `IndexIterator` scans the mask anyway, so it never beats compressing
+    let len = predicate.filter.len();
+    let count = predicate.count;
+    let dense = count >= len - len / 64;
+    let sparse_indices = predicate.uses_sparse_indices();
+    if !dense && !sparse_indices {
+        return filter_bits_compress(buffer, predicate);
+    }
+    filter_bits_strategy(buffer, predicate)
+}
+
+/// Filter the packed bitmask `buffer` with `predicate` using its
+/// [`IterationStrategy`]
+fn filter_bits_strategy(buffer: &BooleanBuffer, predicate: &FilterPredicate) -> Buffer {
     let src = buffer.values();
     let offset = buffer.offset();
     assert!(buffer.len() >= predicate.filter.len());
@@ -715,6 +809,102 @@ fn filter_bits(buffer: &BooleanBuffer, predicate: &FilterPredicate) -> Buffer {
         }
         IterationStrategy::All | IterationStrategy::None => unreachable!(),
     }
+}
+
+/// Packs bits selected from successive words into complete output words.
+#[derive(Default)]
+pub(crate) struct Packer {
+    /// Bits waiting to be written.
+    current: u64,
+    /// Number of populated low bits in `current`.
+    filled: u32,
+}
+
+impl Packer {
+    #[inline(always)]
+    pub(crate) fn push(&mut self, values: u64, mask: u64) -> Option<u64> {
+        let bits = bit_util::compress(values, mask);
+        self.current |= bits << self.filled;
+        let total = self.filled + mask.count_ones();
+        if total < 64 {
+            self.filled = total;
+            return None;
+        }
+
+        let complete = self.current;
+        // `bits >> (64 - filled)`, written so that `filled == 0`
+        // shifts everything out
+        self.current = (bits >> 1) >> (63 - self.filled);
+        self.filled = total - 64;
+        Some(complete)
+    }
+
+    #[inline]
+    pub(crate) fn finish(self) -> Option<(u64, usize)> {
+        (self.filled != 0).then_some((self.current, self.filled as usize))
+    }
+}
+
+/// Filter the packed bitmask `buffer` with `predicate` by extracting the kept
+/// bits of each 64-bit word with [`bit_util::compress`] (`pext`).
+///
+/// Not inlined: within `filter_array` the packing state spills to the stack.
+#[inline(never)]
+fn filter_bits_compress(buffer: &BooleanBuffer, predicate: &FilterPredicate) -> Buffer {
+    assert!(buffer.len() >= predicate.filter.len());
+    let mask_chunks = predicate.filter.values().bit_chunks();
+    let value_chunks = BitChunks::new(buffer.values(), buffer.offset(), predicate.filter.len());
+    // `predicate.count` is the filter's set bit count, which determines the
+    // output capacity and bounds the raw writes below. Both chunk views cover
+    // `predicate.filter.len()` bits, so indexing `value_chunks` by the
+    // position in `mask_chunks` stays in bounds.
+    debug_assert_eq!(predicate.count, predicate.filter.true_count());
+    debug_assert_eq!(mask_chunks.chunk_len(), value_chunks.chunk_len());
+
+    // One word beyond the complete ones for the trailing partial word
+    let mut out: Vec<u64> = Vec::with_capacity(predicate.count / 64 + 1);
+    let ptr = out.as_mut_ptr();
+    let mut idx = 0;
+    let mut packer = Packer::default();
+
+    for (index, mask) in mask_chunks.iter().enumerate() {
+        // Words with no kept bits are skipped before the corresponding values
+        // are read, so only the mask is touched for them
+        if mask == 0 {
+            continue;
+        }
+        if let Some(complete) = packer.push(value_chunks.chunk(index), mask) {
+            debug_assert!(idx < out.capacity());
+            // SAFETY: `complete` contains 64 of the `predicate.count` selected
+            // bits. Therefore `idx < predicate.count / 64` before this write,
+            // while `out` has capacity at least `predicate.count / 64 + 1`.
+            unsafe { ptr.add(idx).write(complete) };
+            idx += 1;
+        }
+    }
+    if let Some(complete) = packer.push(value_chunks.remainder_bits(), mask_chunks.remainder_bits())
+    {
+        debug_assert!(idx < out.capacity());
+        // SAFETY: this completed word also contains 64 of the
+        // `predicate.count` selected bits, so the same
+        // `idx < predicate.count / 64 < out.capacity()` bound applies.
+        unsafe { ptr.add(idx).write(complete) };
+        idx += 1;
+    }
+
+    if let Some((pending, _)) = packer.finish() {
+        debug_assert!(idx < out.capacity());
+        // SAFETY: `pending` exists only when the selected bit count is not a
+        // multiple of 64. All prior writes were complete words, so
+        // `idx == predicate.count / 64 < out.capacity()`.
+        unsafe { ptr.add(idx).write(pending) };
+        idx += 1;
+    }
+    // SAFETY: every word below `idx` was initialized above
+    unsafe { out.set_len(idx) };
+    let mut out = MutableBuffer::from(out);
+    out.truncate(bit_util::ceil(predicate.count, 8));
+    out.into()
 }
 
 /// `filter` implementation for boolean buffers
@@ -900,16 +1090,16 @@ where
             filter.extend_slices(SlicesIterator::new(&predicate.filter))
         }
         IterationStrategy::Slices(slices) => {
-            filter.extend_offsets_slices(slices.iter().cloned(), predicate.count);
-            filter.extend_slices(slices.iter().cloned())
+            filter.extend_offsets_slices(slices.iter().copied(), predicate.count);
+            filter.extend_slices(slices.iter().copied())
         }
         IterationStrategy::IndexIterator => {
             filter.extend_offsets_idx(IndexIterator::new(&predicate.filter, predicate.count));
             filter.extend_idx(IndexIterator::new(&predicate.filter, predicate.count))
         }
         IterationStrategy::Indices(indices) => {
-            filter.extend_offsets_idx(indices.iter().cloned());
-            filter.extend_idx(indices.iter().cloned())
+            filter.extend_offsets_idx(indices.iter().copied());
+            filter.extend_idx(indices.iter().copied())
         }
         IterationStrategy::All | IterationStrategy::None => unreachable!(),
     }
@@ -932,7 +1122,7 @@ fn filter_byte_view<T: ByteViewType>(
 ) -> GenericByteViewArray<T> {
     let new_view_buffer = filter_native(array.views(), predicate);
     let views = ScalarBuffer::new(new_view_buffer, 0, predicate.count);
-    let buffers = array.data_buffers().to_vec();
+    let buffers = Arc::clone(array.data_buffers());
     let nulls = predicate.filter_nulls(array.nulls());
 
     // SAFETY: each view is copied unchanged from `array.views()` and `buffers`
@@ -941,16 +1131,55 @@ fn filter_byte_view<T: ByteViewType>(
     unsafe { GenericByteViewArray::new_unchecked(views, buffers, nulls) }
 }
 
+/// Copies fixed-size binary elements at `indices` from `values` into a new `MutableBuffer`.
+/// Raw writes avoid zero-initializing the destination before every byte is overwritten.
+#[inline(always)]
+fn copy_fsb_indices(
+    values: &[u8],
+    value_length: usize,
+    indices: impl Iterator<Item = usize>,
+    count: usize,
+) -> Result<MutableBuffer, ArrowError> {
+    let total = count
+        .checked_mul(value_length)
+        .ok_or_else(|| ArrowError::MemoryError("filter output size overflow".into()))?;
+    let mut buffer = MutableBuffer::try_with_capacity(total)
+        .map_err(|e| ArrowError::MemoryError(e.to_string()))?;
+    let dst_base = buffer.as_mut_ptr();
+    let mut write_offset = 0usize;
+    for idx in indices {
+        let src_start = idx * value_length;
+        // SAFETY: `idx` is derived from the filter predicate so it is a valid array index;
+        // we allocated `count * value_length` bytes and advance by `value_length` per step.
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                values.as_ptr().add(src_start),
+                dst_base.add(write_offset),
+                value_length,
+            );
+        }
+        write_offset += value_length;
+    }
+    // SAFETY: we wrote exactly `count * value_length` bytes into the buffer.
+    unsafe { buffer.set_len(total) };
+    Ok(buffer)
+}
+
 fn filter_fixed_size_binary(
     array: &FixedSizeBinaryArray,
     predicate: &FilterPredicate,
-) -> FixedSizeBinaryArray {
+) -> Result<FixedSizeBinaryArray, ArrowError> {
     let values: &[u8] = array.values();
     let value_length = array.value_length() as usize;
     let calculate_offset_from_index = |index: usize| index * value_length;
+    let capacity = predicate
+        .count
+        .checked_mul(value_length)
+        .ok_or_else(|| ArrowError::MemoryError("filter output size overflow".into()))?;
     let buffer = match &predicate.strategy {
         IterationStrategy::SlicesIterator => {
-            let mut buffer = MutableBuffer::with_capacity(predicate.count * value_length);
+            let mut buffer = MutableBuffer::try_with_capacity(capacity)
+                .map_err(|e| ArrowError::MemoryError(e.to_string()))?;
             for (start, end) in SlicesIterator::new(&predicate.filter) {
                 buffer.extend_from_slice(
                     &values[calculate_offset_from_index(start)..calculate_offset_from_index(end)],
@@ -959,7 +1188,8 @@ fn filter_fixed_size_binary(
             buffer
         }
         IterationStrategy::Slices(slices) => {
-            let mut buffer = MutableBuffer::with_capacity(predicate.count * value_length);
+            let mut buffer = MutableBuffer::try_with_capacity(capacity)
+                .map_err(|e| ArrowError::MemoryError(e.to_string()))?;
             for (start, end) in slices {
                 buffer.extend_from_slice(
                     &values[calculate_offset_from_index(*start)..calculate_offset_from_index(*end)],
@@ -967,30 +1197,29 @@ fn filter_fixed_size_binary(
             }
             buffer
         }
-        IterationStrategy::IndexIterator => {
-            let iter = IndexIterator::new(&predicate.filter, predicate.count).map(|x| {
-                &values[calculate_offset_from_index(x)..calculate_offset_from_index(x + 1)]
-            });
-
-            let mut buffer = MutableBuffer::new(predicate.count * value_length);
-            iter.for_each(|item| buffer.extend_from_slice(item));
-            buffer
-        }
-        IterationStrategy::Indices(indices) => {
-            let iter = indices.iter().map(|x| {
-                &values[calculate_offset_from_index(*x)..calculate_offset_from_index(*x + 1)]
-            });
-
-            let mut buffer = MutableBuffer::new(predicate.count * value_length);
-            iter.for_each(|item| buffer.extend_from_slice(item));
-            buffer
-        }
+        IterationStrategy::IndexIterator => copy_fsb_indices(
+            values,
+            value_length,
+            IndexIterator::new(&predicate.filter, predicate.count),
+            predicate.count,
+        )?,
+        IterationStrategy::Indices(indices) => copy_fsb_indices(
+            values,
+            value_length,
+            indices.iter().copied(),
+            predicate.count,
+        )?,
         IterationStrategy::All | IterationStrategy::None => unreachable!(),
     };
 
     let nulls = predicate.filter_nulls(array.nulls());
 
-    FixedSizeBinaryArray::new(array.value_length(), buffer.into(), nulls)
+    FixedSizeBinaryArray::try_new_with_len(
+        array.value_length(),
+        buffer.into(),
+        nulls,
+        predicate.count,
+    )
 }
 
 /// `filter` implementation for dictionaries
@@ -1369,6 +1598,9 @@ mod tests {
             let actual = filter(&array, &predicate).unwrap();
 
             assert_eq!(actual.len(), 3);
+            let actual_buffers = actual.as_byte_view::<T>().data_buffers();
+            let input_buffers = array.data_buffers();
+            assert!(Arc::ptr_eq(actual_buffers, input_buffers));
 
             let expected = {
                 // ["hello", null, "large payload over 12 bytes"]
@@ -1710,6 +1942,83 @@ mod tests {
         test_case_filter_sliced_list_view::<i64>();
     }
 
+    /// Tests [`filter_bits_compress`] and [`filter_bits_strategy`] on the
+    /// same inputs against a naive bit-by-bit filter, verifying both pathways
+    /// produce the same output. Both are called directly rather than through
+    /// [`filter_bits`], whose dispatch depends on the filter density, so both
+    /// get coverage on every input
+    #[test]
+    fn test_filter_bits() {
+        let mut rng = StdRng::seed_from_u64(42);
+
+        // Lengths exercising partial words, exact word multiples, and the
+        // carry logic across flushed words
+        let lens = [0, 1, 7, 63, 64, 65, 127, 128, 200, 1024, 4099];
+        // Densities covering empty, sparse, balanced, dense and full masks
+        let densities = [0.0, 0.01, 0.5, 0.9, 1.0];
+        // Bit offsets of the value buffer, including non byte-aligned ones
+        let offsets = [0, 3, 8, 67];
+        // Bit offsets of the filter, so the mask words are read unaligned too
+        let filter_offsets = [0, 5];
+
+        for len in lens {
+            for density in densities {
+                for offset in offsets {
+                    for filter_offset in filter_offsets {
+                        let values: BooleanBuffer =
+                            (0..len + offset).map(|_| rng.random_bool(0.5)).collect();
+                        let values = values.slice(offset, len);
+                        let filter: BooleanArray = (0..len + filter_offset)
+                            .map(|_| Some(rng.random_bool(density)))
+                            .collect();
+                        let filter = filter.slice(filter_offset, len);
+
+                        let expected: BooleanBuffer = values
+                            .iter()
+                            .zip(filter.values().iter())
+                            .filter_map(|(value, keep)| keep.then_some(value))
+                            .collect();
+
+                        // Lazy and precomputed strategies dispatch differently
+                        let predicates = [
+                            FilterBuilder::new(&filter).build(),
+                            FilterBuilder::new(&filter).optimize().build(),
+                        ];
+                        for predicate in &predicates {
+                            let case = format!(
+                                "{:?}: len={len} density={density} offset={offset} filter_offset={filter_offset}",
+                                predicate.strategy
+                            );
+
+                            let compressed = filter_bits_compress(&values, predicate);
+                            let compressed = BooleanBuffer::new(compressed, 0, predicate.count);
+                            assert_eq!(compressed, expected, "compress {case}");
+
+                            // `filter_bits` is never reached with the `All` /
+                            // `None` strategies, they are short-circuited by
+                            // the callers
+                            if matches!(
+                                predicate.strategy,
+                                IterationStrategy::All | IterationStrategy::None
+                            ) {
+                                continue;
+                            }
+
+                            let strategy = filter_bits_strategy(&values, predicate);
+                            let strategy = BooleanBuffer::new(strategy, 0, predicate.count);
+                            assert_eq!(strategy, expected, "strategy {case}");
+
+                            // Also cover the dispatch between the two pathways
+                            let dispatched = filter_bits(&values, predicate);
+                            let dispatched = BooleanBuffer::new(dispatched, 0, predicate.count);
+                            assert_eq!(dispatched, expected, "dispatch {case}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn test_slice_iterator_bits() {
         let filter_values = (0..64).map(|i| i == 1).collect::<Vec<bool>>();
@@ -1860,7 +2169,7 @@ mod tests {
             .take(mask_len)
             .collect();
 
-        let buffer = Buffer::from_iter(bools.iter().cloned());
+        let buffer = Buffer::from_iter(bools.iter().copied());
 
         let truncated_length = mask_len - offset - truncate;
 
@@ -1878,7 +2187,7 @@ mod tests {
             .skip(offset)
             .take(truncated_length)
             .enumerate()
-            .flat_map(|(idx, v)| v.then(|| idx))
+            .filter_map(|(idx, v)| v.then_some(idx))
             .collect();
 
         assert_eq!(slice_bits, expected_bits);
@@ -1886,7 +2195,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(miri, ignore)]
+    #[cfg_attr(miri, ignore)] // Takes too long
     fn fuzz_test_slices_iterator() {
         let mut rng = rng();
 
@@ -1958,7 +2267,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(miri, ignore)]
+    #[cfg_attr(miri, ignore)] // Takes too long
     fn fuzz_filter() {
         let mut rng = rng();
 
@@ -1981,7 +2290,7 @@ mod tests {
                 .take(array_len + filter_offset - filter_truncate)
                 .collect();
 
-            let predicate = BooleanArray::from_iter(bools.iter().cloned().map(Some));
+            let predicate = BooleanArray::from_iter(bools.iter().copied().map(Some));
 
             // Offset predicate
             let predicate = predicate.slice(filter_offset, array_len - filter_truncate);
@@ -1990,7 +2299,7 @@ mod tests {
 
             // Test i32
             let values = gen_primitive(array_len + array_offset, valid_percent);
-            let src = Int32Array::from_iter(values.iter().cloned());
+            let src = Int32Array::from_iter(values.iter().copied());
 
             let src = src.slice(array_offset, array_len);
             let src = src.as_any().downcast_ref::<Int32Array>().unwrap();
@@ -2000,7 +2309,7 @@ mod tests {
             let array = filtered.as_any().downcast_ref::<Int32Array>().unwrap();
             let actual: Vec<_> = array.iter().collect();
 
-            assert_eq!(actual, filter_rust(values.iter().cloned(), bools));
+            assert_eq!(actual, filter_rust(values.iter().copied(), bools));
 
             // Test string
             let strings = gen_strings(array_len + array_offset, valid_percent, 0..20);
@@ -2148,6 +2457,22 @@ mod tests {
             &[6, 7],
             list.as_any().downcast_ref::<Int32Array>().unwrap().values()
         );
+    }
+
+    #[test]
+    fn test_filter_zero_width_fixed_size_binary() {
+        // value_length=0 with no nulls: row count cannot be inferred from the empty
+        // buffer, so filter must preserve it explicitly.
+        let array = FixedSizeBinaryArray::try_new_with_len(
+            0,
+            Buffer::from_slice_ref(&[] as &[u8]),
+            None,
+            3,
+        )
+        .unwrap();
+        let filter_array = BooleanArray::from(vec![true, false, true]);
+        let result = filter(&array, &filter_array).unwrap();
+        assert_eq!(result.len(), 2);
     }
 
     fn test_filter_union_array(array: UnionArray) {
@@ -2445,7 +2770,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic]
+    #[should_panic(expected = "buffer.len() >= predicate.filter.len()")]
     fn test_filter_bits_too_large() {
         let buffer = BooleanBuffer::from(vec![false; 8]);
         let predicate = BooleanArray::from(vec![true; 9]);
@@ -2454,7 +2779,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic]
+    #[should_panic(expected = "values.len() >= predicate.filter.len()")]
     fn test_filter_native_too_large() {
         let values = vec![1; 8];
         let predicate = BooleanArray::from(vec![false; 9]);

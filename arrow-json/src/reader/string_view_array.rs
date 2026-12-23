@@ -1,19 +1,6 @@
-// Licensed to the Apache Software Foundation (ASF) under one
-// or more contributor license agreements.  See the NOTICE file
-// distributed with this work for additional information
-// regarding copyright ownership.  The ASF licenses this file
-// to you under the Apache License, Version 2.0 (the
-// "License"); you may not use this file except in compliance
-// with the License.  You may obtain a copy of the License at
-//
-//   http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing,
-// software distributed under the License is distributed on an
-// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
-// KIND, either express or implied.  See the License for the
-// specific language governing permissions and limitations
-// under the License.
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: See the NOTICE file distributed with this work for additional information regarding copyright ownership
+// SPDX-FileContributor: Licensed to the Apache Software Foundation (ASF) under one or more contributor license agreements
 
 use std::fmt::Write;
 use std::sync::Arc;
@@ -78,13 +65,11 @@ impl ArrayDecoder for StringViewArrayDecoder {
                 TapeElement::I64(_) if coerce => {
                     match tape.get(p + 1) {
                         TapeElement::I32(_) => {
-                            let high = match tape.get(p) {
-                                TapeElement::I64(h) => h,
-                                _ => unreachable!(),
+                            let TapeElement::I64(high) = tape.get(p) else {
+                                unreachable!()
                             };
-                            let low = match tape.get(p + 1) {
-                                TapeElement::I32(l) => l,
-                                _ => unreachable!(),
+                            let TapeElement::I32(low) = tape.get(p + 1) else {
+                                unreachable!()
                             };
                             let val = ((high as i64) << 32) | (low as u32) as i64;
                             if val.abs() > 999_999_999_999 {

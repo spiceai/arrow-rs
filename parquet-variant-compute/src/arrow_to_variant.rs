@@ -1,19 +1,6 @@
-// Licensed to the Apache Software Foundation (ASF) under one
-// or more contributor license agreements.  See the NOTICE file
-// distributed with this work for additional information
-// regarding copyright ownership.  The ASF licenses this file
-// to you under the Apache License, Version 2.0 (the
-// "License"); you may not use this file except in compliance
-// with the License.  You may obtain a copy of the License at
-//
-//   http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing,
-// software distributed under the License is distributed on an
-// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
-// KIND, either express or implied.  See the License for the
-// specific language governing permissions and limitations
-// under the License.
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: See the NOTICE file distributed with this work for additional information regarding copyright ownership
+// SPDX-FileContributor: Licensed to the Apache Software Foundation (ASF) under one or more contributor license agreements
 
 use arrow::array::{
     Array, AsArray, FixedSizeListArray, GenericBinaryArray, GenericListArray, GenericListViewArray,
@@ -87,7 +74,7 @@ pub(crate) enum ArrowToVariantRowBuilder<'a> {
     RunEndEncodedInt64(RunEndEncodedArrowToVariantBuilder<'a, datatypes::Int64Type>),
 }
 
-impl<'a> ArrowToVariantRowBuilder<'a> {
+impl ArrowToVariantRowBuilder<'_> {
     /// Appends a single row at the given index to the supplied builder.
     pub fn append_row(
         &mut self,
@@ -353,7 +340,7 @@ macro_rules! define_row_builder {
                     // legitimate compiler warnings if an infallible value transform fails to use
                     // its first extra field.
                     $(
-                        #[allow(unused)]
+                        #[expect(unused)]
                         $( let $field = &self.$field; )+
                     )?
 
@@ -365,16 +352,16 @@ macro_rules! define_row_builder {
                         $(
                             // NOTE: The `?` macro expansion fails without the type annotation.
                             let Some(value): Option<$option_ty> = value else {
-                                if !self.options.safe {
-                                    return Err(ArrowError::ComputeError(format!(
-                                        "Failed to convert value at index {index}: conversion failed",
-                                    )));
-                                } else {
+                                return if self.options.safe {
                                     // Overflow is encoded as Variant::Null,
                                     // distinct from None indicating a missing value
                                     builder.append_value(Variant::Null);
-                                    return Ok(());
-                                }
+                                    Ok(())
+                                } else {
+                                    Err(ArrowError::ComputeError(format!(
+                                        "Failed to convert value at index {index}: conversion failed",
+                                    )))
+                                };
                             };
                         )?
                     )?
@@ -501,7 +488,7 @@ pub(crate) struct NullArrowToVariantBuilder;
 
 impl NullArrowToVariantBuilder {
     fn append_row(
-        &mut self,
+        &self,
         builder: &mut impl VariantBuilderExt,
         _index: usize,
     ) -> Result<(), ArrowError> {
@@ -676,11 +663,10 @@ pub(crate) struct UnionArrowToVariantBuilder<'a> {
 impl<'a> UnionArrowToVariantBuilder<'a> {
     pub(crate) fn new(array: &'a dyn Array, options: &'a CastOptions) -> Result<Self, ArrowError> {
         let union_array = array.as_union();
-        let type_ids = union_array.type_ids();
 
         // Create child builders for each union field
         let mut child_builders = HashMap::new();
-        for &type_id in type_ids {
+        for (type_id, _) in union_array.fields().iter() {
             let child_array = union_array.child(type_id);
             let child_builder = make_arrow_to_variant_row_builder(
                 child_array.data_type(),
@@ -903,9 +889,9 @@ mod tests {
         for (i, expected) in expected_values.iter().enumerate() {
             match expected {
                 Some(variant) => {
-                    assert_eq!(variant_array.value(i), *variant, "Mismatch at index {}", i)
+                    assert_eq!(variant_array.value(i), *variant, "Mismatch at index {i}")
                 }
-                None => assert!(variant_array.is_null(i), "Expected null at index {}", i),
+                None => assert!(variant_array.is_null(i), "Expected null at index {i}"),
             }
         }
     }
@@ -1378,8 +1364,8 @@ mod tests {
         let keys = StringArray::from(vec!["key1", "key2", "key3"]);
         let values = Int32Array::from(vec![1, 2, 3]);
         let entries_fields = Fields::from(vec![
-            Field::new("key", DataType::Utf8, false),
-            Field::new("value", DataType::Int32, true),
+            Field::new(Field::MAP_KEY_FIELD_DEFAULT_NAME, DataType::Utf8, false),
+            Field::new(Field::MAP_VALUE_FIELD_DEFAULT_NAME, DataType::Int32, true),
         ]);
         let entries = StructArray::new(
             entries_fields.clone(),
@@ -1399,7 +1385,7 @@ mod tests {
 
         // Create the map field
         let map_field = Arc::new(Field::new(
-            "entries",
+            Field::MAP_ENTRIES_FIELD_DEFAULT_NAME,
             DataType::Struct(entries_fields),
             false, // Keys are non-nullable
         ));

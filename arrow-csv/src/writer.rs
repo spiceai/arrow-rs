@@ -1,19 +1,6 @@
-// Licensed to the Apache Software Foundation (ASF) under one
-// or more contributor license agreements.  See the NOTICE file
-// distributed with this work for additional information
-// regarding copyright ownership.  The ASF licenses this file
-// to you under the Apache License, Version 2.0 (the
-// "License"); you may not use this file except in compliance
-// with the License.  You may obtain a copy of the License at
-//
-//   http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing,
-// software distributed under the License is distributed on an
-// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
-// KIND, either express or implied.  See the License for the
-// specific language governing permissions and limitations
-// under the License.
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: See the NOTICE file distributed with this work for additional information regarding copyright ownership
+// SPDX-FileContributor: Licensed to the Apache Software Foundation (ASF) under one or more contributor license agreements
 
 //! CSV Writing: [`Writer`] and [`WriterBuilder`]
 //!
@@ -247,7 +234,7 @@ impl<W: Write> Writer<W> {
                     .schema()
                     .fields()
                     .iter()
-                    .for_each(|field| headers.push(field.name().to_string()));
+                    .for_each(|field| headers.push(field.name().clone()));
                 self.writer
                     .write_record(&headers[..])
                     .map_err(map_csv_error)?;
@@ -666,6 +653,10 @@ impl WriterBuilder {
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::verbose_file_reads,
+    reason = "`tempfile::tempfile()` has no path, so the contents can only be read back through the handle"
+)]
 mod tests {
     use super::*;
 
@@ -735,14 +726,14 @@ mod tests {
         let mut buffer: Vec<u8> = vec![];
         file.read_to_end(&mut buffer).unwrap();
 
-        let expected = r#"c1,c2,c3,c4,c5,c6,c7
+        let expected = r"c1,c2,c3,c4,c5,c6,c7
 Lorem ipsum dolor sit amet,123.564532,3,true,,00:20:34,cupcakes
 consectetur adipiscing elit,,2,false,2019-04-18T10:54:47.378,06:51:20,cupcakes
 sed do eiusmod tempor,-556132.25,1,,2019-04-18T02:45:55.555,23:46:03,foo
 Lorem ipsum dolor sit amet,123.564532,3,true,,00:20:34,cupcakes
 consectetur adipiscing elit,,2,false,2019-04-18T10:54:47.378,06:51:20,cupcakes
 sed do eiusmod tempor,-556132.25,1,,2019-04-18T02:45:55.555,23:46:03,foo
-"#;
+";
         assert_eq!(expected, str::from_utf8(&buffer).unwrap());
     }
 
@@ -796,7 +787,7 @@ sed do eiusmod tempor,-556132.25,1,,2019-04-18T02:45:55.555,23:46:03,foo
         let mut buffer: Vec<u8> = vec![];
         file.read_to_end(&mut buffer).unwrap();
 
-        let expected = r#"c1,c2,c3,c4
+        let expected = r"c1,c2,c3,c4
 -3.335724,-3.335724,-3.335724,-3.335724
 2.179404,2.179404,2.179404,2.179404
 ,,,
@@ -805,7 +796,7 @@ sed do eiusmod tempor,-556132.25,1,,2019-04-18T02:45:55.555,23:46:03,foo
 2.179404,2.179404,2.179404,2.179404
 ,,,
 0.290472,0.290472,0.290472,0.290472
-"#;
+";
         assert_eq!(expected, str::from_utf8(&buffer).unwrap());
     }
 
@@ -1113,7 +1104,7 @@ sed do eiusmod tempor,-556132.25,1,,2019-04-18T02:45:55.555,23:46:03,foo
         c1_builder.append_value(b"Homer");
         c1_builder.append_value(b"Bart");
         c1_builder.append_null();
-        c1_builder.append_value(b"Ned");
+        c1_builder.append_value(b"Bob");
         let mut c2_builder = FixedSizeBinaryBuilder::new(fixed_size);
         c2_builder.append_value(b"Simpson ").unwrap();
         c2_builder.append_value(b"Simpson ").unwrap();
@@ -1146,7 +1137,7 @@ sed do eiusmod tempor,-556132.25,1,,2019-04-18T02:45:55.555,23:46:03,foo
             486f6d6572,53696d70736f6e20,\n\
             42617274,53696d70736f6e20,\n\
             ,,436f6d696320426f6f6b20477579\n\
-            4e6564,466c616e64657273,\n\
+            426f62,466c616e64657273,\n\
             ",
             String::from_utf8(buf).unwrap()
         );

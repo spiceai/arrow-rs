@@ -1,19 +1,6 @@
-// Licensed to the Apache Software Foundation (ASF) under one
-// or more contributor license agreements.  See the NOTICE file
-// distributed with this work for additional information
-// regarding copyright ownership.  The ASF licenses this file
-// to you under the Apache License, Version 2.0 (the
-// "License"); you may not use this file except in compliance
-// with the License.  You may obtain a copy of the License at
-//
-//   http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing,
-// software distributed under the License is distributed on an
-// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
-// KIND, either express or implied.  See the License for the
-// specific language governing permissions and limitations
-// under the License.
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: See the NOTICE file distributed with this work for additional information regarding copyright ownership
+// SPDX-FileContributor: Licensed to the Apache Software Foundation (ASF) under one or more contributor license agreements
 
 //! RowNumber
 //!
@@ -67,7 +54,7 @@ impl ExtensionType for RowGroupIndex {
     }
 
     fn try_new(data_type: &DataType, _metadata: Self::Metadata) -> Result<Self, ArrowError> {
-        Self.supports_data_type(data_type).map(|_| Self)
+        Self.supports_data_type(data_type).map(|()| Self)
     }
 
     fn validate(data_type: &DataType, _metadata: Self::Metadata) -> Result<(), ArrowError> {
@@ -115,7 +102,7 @@ impl ExtensionType for RowNumber {
     }
 
     fn try_new(data_type: &DataType, _metadata: Self::Metadata) -> Result<Self, ArrowError> {
-        Self.supports_data_type(data_type).map(|_| Self)
+        Self.supports_data_type(data_type).map(|()| Self)
     }
 
     fn validate(data_type: &DataType, _metadata: Self::Metadata) -> Result<(), ArrowError> {
@@ -153,11 +140,8 @@ mod tests {
     #[test]
     #[should_panic(expected = "Extension type name missing")]
     fn row_number_missing_name() {
-        let field = Field::new("", DataType::Int64, false).with_metadata(
-            [(EXTENSION_TYPE_METADATA_KEY.to_owned(), "".to_owned())]
-                .into_iter()
-                .collect(),
-        );
+        let field = Field::new("", DataType::Int64, false)
+            .with_metadata([(EXTENSION_TYPE_METADATA_KEY, "")]);
         field.extension_type::<RowNumber>();
     }
 
@@ -170,34 +154,18 @@ mod tests {
     #[test]
     #[should_panic(expected = "Virtual column extension type expects an empty string as metadata")]
     fn row_number_missing_metadata() {
-        let field = Field::new("", DataType::Int64, false).with_metadata(
-            [(
-                EXTENSION_TYPE_NAME_KEY.to_owned(),
-                RowNumber::NAME.to_owned(),
-            )]
-            .into_iter()
-            .collect(),
-        );
+        let field = Field::new("", DataType::Int64, false)
+            .with_metadata([(EXTENSION_TYPE_NAME_KEY, RowNumber::NAME)]);
         field.extension_type::<RowNumber>();
     }
 
     #[test]
     #[should_panic(expected = "Virtual column extension type expects an empty string as metadata")]
     fn row_number_invalid_metadata() {
-        let field = Field::new("", DataType::Int64, false).with_metadata(
-            [
-                (
-                    EXTENSION_TYPE_NAME_KEY.to_owned(),
-                    RowNumber::NAME.to_owned(),
-                ),
-                (
-                    EXTENSION_TYPE_METADATA_KEY.to_owned(),
-                    "non-empty".to_owned(),
-                ),
-            ]
-            .into_iter()
-            .collect(),
-        );
+        let field = Field::new("", DataType::Int64, false).with_metadata([
+            (EXTENSION_TYPE_NAME_KEY, RowNumber::NAME),
+            (EXTENSION_TYPE_METADATA_KEY, "non-empty"),
+        ]);
         field.extension_type::<RowNumber>();
     }
 
@@ -213,11 +181,8 @@ mod tests {
     #[test]
     #[should_panic(expected = "Extension type name missing")]
     fn row_group_index_missing_name() {
-        let field = Field::new("", DataType::Int64, false).with_metadata(
-            [(EXTENSION_TYPE_METADATA_KEY.to_owned(), "".to_owned())]
-                .into_iter()
-                .collect(),
-        );
+        let field = Field::new("", DataType::Int64, false)
+            .with_metadata([(EXTENSION_TYPE_METADATA_KEY, "")]);
         field.extension_type::<RowGroupIndex>();
     }
 
@@ -230,34 +195,18 @@ mod tests {
     #[test]
     #[should_panic(expected = "Virtual column extension type expects an empty string as metadata")]
     fn row_group_index_missing_metadata() {
-        let field = Field::new("", DataType::Int64, false).with_metadata(
-            [(
-                EXTENSION_TYPE_NAME_KEY.to_owned(),
-                RowGroupIndex::NAME.to_owned(),
-            )]
-            .into_iter()
-            .collect(),
-        );
+        let field = Field::new("", DataType::Int64, false)
+            .with_metadata([(EXTENSION_TYPE_NAME_KEY, RowGroupIndex::NAME)]);
         field.extension_type::<RowGroupIndex>();
     }
 
     #[test]
     #[should_panic(expected = "Virtual column extension type expects an empty string as metadata")]
     fn row_group_index_invalid_metadata() {
-        let field = Field::new("", DataType::Int64, false).with_metadata(
-            [
-                (
-                    EXTENSION_TYPE_NAME_KEY.to_owned(),
-                    RowGroupIndex::NAME.to_owned(),
-                ),
-                (
-                    EXTENSION_TYPE_METADATA_KEY.to_owned(),
-                    "non-empty".to_owned(),
-                ),
-            ]
-            .into_iter()
-            .collect(),
-        );
+        let field = Field::new("", DataType::Int64, false).with_metadata([
+            (EXTENSION_TYPE_NAME_KEY, RowGroupIndex::NAME),
+            (EXTENSION_TYPE_METADATA_KEY, "non-empty"),
+        ]);
         field.extension_type::<RowGroupIndex>();
     }
 }

@@ -1,19 +1,6 @@
-// Licensed to the Apache Software Foundation (ASF) under one
-// or more contributor license agreements.  See the NOTICE file
-// distributed with this work for additional information
-// regarding copyright ownership.  The ASF licenses this file
-// to you under the Apache License, Version 2.0 (the
-// "License"); you may not use this file except in compliance
-// with the License.  You may obtain a copy of the License at
-//
-//   http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing,
-// software distributed under the License is distributed on an
-// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
-// KIND, either express or implied.  See the License for the
-// specific language governing permissions and limitations
-// under the License.
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: See the NOTICE file distributed with this work for additional information regarding copyright ownership
+// SPDX-FileContributor: Licensed to the Apache Software Foundation (ASF) under one or more contributor license agreements
 
 use std::{ops::Range, sync::Arc};
 
@@ -101,7 +88,7 @@ pub struct ParquetObjectReader {
     runtime: Option<Handle>,
 }
 
-#[allow(deprecated)]
+#[expect(deprecated)]
 impl ParquetObjectReader {
     /// Creates a new [`ParquetObjectReader`] for the provided [`ObjectStore`] and [`Path`].
     #[deprecated(
@@ -248,7 +235,7 @@ impl ParquetObjectReader {
     }
 }
 
-#[allow(deprecated)]
+#[expect(deprecated)]
 impl MetadataSuffixFetch for &mut ParquetObjectReader {
     fn fetch_suffix(&mut self, suffix: usize) -> BoxFuture<'_, Result<Bytes>> {
         let (if_match, version) = pin_for_object(
@@ -272,7 +259,7 @@ impl MetadataSuffixFetch for &mut ParquetObjectReader {
     }
 }
 
-#[allow(deprecated)]
+#[expect(deprecated)]
 impl AsyncFileReader for ParquetObjectReader {
     fn get_bytes(&mut self, range: Range<u64>) -> BoxFuture<'_, Result<Bytes>> {
         let object_versioning_type = Arc::clone(&self.object_versioning_type);
@@ -341,7 +328,6 @@ impl AsyncFileReader for ParquetObjectReader {
     ) -> BoxFuture<'a, Result<Arc<ParquetMetaData>>> {
         Box::pin(async move {
             let metadata_opts = options.map(|o| o.metadata_options().clone());
-            #[allow(unused_mut)] // mut is used in the feature
             let mut metadata = ParquetMetaDataReader::new()
                 .with_metadata_options(metadata_opts)
                 .with_column_index_policy(PageIndexPolicy::from(self.preload_column_index))
@@ -366,6 +352,12 @@ impl AsyncFileReader for ParquetObjectReader {
                 if options.offset_index_policy() != PageIndexPolicy::Skip {
                     metadata = metadata.with_offset_index_policy(options.offset_index_policy());
                 }
+                if !options.column_index_mask().is_all() {
+                    metadata = metadata.with_column_index_mask(options.column_index_mask().clone());
+                }
+                if !options.offset_index_mask().is_all() {
+                    metadata = metadata.with_offset_index_mask(options.offset_index_mask().clone());
+                }
             }
 
             let metadata = if let Some(file_size) = self.file_size {
@@ -380,7 +372,7 @@ impl AsyncFileReader for ParquetObjectReader {
 }
 
 #[cfg(test)]
-#[allow(deprecated)]
+#[expect(deprecated)]
 mod tests {
     use crate::arrow::async_reader::ArrowReaderOptions;
     use crate::file::metadata::PageIndexPolicy;
@@ -545,7 +537,7 @@ mod tests {
             Ok(_) => panic!("expected failure"),
             Err(e) => {
                 let err = e.to_string();
-                assert!(err.contains("I don't exist.parquet not found:"), "{err}",);
+                assert!(err.contains("I don't exist.parquet not found:"), "{err}");
             }
         }
     }
@@ -627,7 +619,7 @@ mod tests {
 
         let err = reader.get_bytes(0..1).await.unwrap_err().to_string();
 
-        assert!(err.to_string().contains("was cancelled"));
+        assert!(err.contains("was cancelled"));
     }
 
     #[tokio::test]
@@ -646,7 +638,7 @@ mod tests {
         let metadata = reader.get_metadata(Some(&options)).await.unwrap();
 
         // With preload=true, indexes should be loaded since the test file has them
-        assert!(metadata.column_index().is_some());
+        assert!(metadata.page_index().is_some_and(|idx| idx.is_complete()));
     }
 
     #[tokio::test]
@@ -666,7 +658,7 @@ mod tests {
 
         // With Optional policy, it will TRY to load indexes but won't fail if they don't exist
         // The test file has page indexes, so they will be some
-        assert!(metadata.column_index().is_some());
+        assert!(metadata.page_index().is_some());
     }
 
     #[tokio::test]
@@ -692,8 +684,8 @@ mod tests {
         // Both should succeed (no panic/error)
         // metadata1 (Skip) uses preload=false -> Skip policy
         // metadata2 (Optional) overrides preload=false -> Optional policy
-        assert!(metadata1.column_index().is_none());
-        assert!(metadata2.column_index().is_some());
+        assert!(metadata1.page_index().is_none());
+        assert!(metadata2.page_index().is_some());
     }
 
     #[tokio::test]
@@ -711,7 +703,7 @@ mod tests {
         // With no options provided, preload flags (true) should be respected
         // and converted to Optional policy internally (preload=true -> Optional)
         // The test file has page indexes, so they will be some
-        assert!(metadata.column_index().is_some() && metadata.column_index().is_some());
+        assert!(metadata.page_index().is_some_and(|idx| idx.is_complete()));
     }
 
     /// End-to-end test that reading a multi-column parquet file through

@@ -1,19 +1,6 @@
-// Licensed to the Apache Software Foundation (ASF) under one
-// or more contributor license agreements.  See the NOTICE file
-// distributed with this work for additional information
-// regarding copyright ownership.  The ASF licenses this file
-// to you under the Apache License, Version 2.0 (the
-// "License"); you may not use this file except in compliance
-// with the License.  You may obtain a copy of the License at
-//
-//   http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing,
-// software distributed under the License is distributed on an
-// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
-// KIND, either express or implied.  See the License for the
-// specific language governing permissions and limitations
-// under the License.
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: See the NOTICE file distributed with this work for additional information regarding copyright ownership
+// SPDX-FileContributor: Licensed to the Apache Software Foundation (ASF) under one or more contributor license agreements
 
 #[cfg(all(feature = "arrow", feature = "geospatial"))]
 mod test {
@@ -254,10 +241,7 @@ mod test {
             wkb_array_xy([Some((1.0, 2.0)), Some((11.0, 12.0))]),
             create_array!(
                 Binary,
-                [
-                    "this is not valid wkb".as_bytes(),
-                    &wkb_point_xy(31.0, 32.0)
-                ]
+                [b"this is not valid wkb", &wkb_point_xy(31.0, 32.0)]
             ),
             wkb_array_xy([Some((21.0, 22.0)), None]),
             wkb_array_xy([None, None]),
@@ -437,7 +421,7 @@ mod test {
             // Geometry with default CRS (defaults to OGC:CRS84 per Parquet spec)
             (LogicalType::geometry(None), r#"{"crs":"OGC:CRS84"}"#),
             // Geometry with srid:0 should result in an unset (omitted) CRS
-            (LogicalType::geometry(Some("srid:0".to_string())), r#"{}"#),
+            (LogicalType::geometry(Some("srid:0".to_string())), "{}"),
             // Geometry with custom CRSes (authority:code and partial projjson)
             (
                 LogicalType::geometry(Some("EPSG:4267".to_string())),
@@ -538,7 +522,7 @@ mod test {
         // Test cases: (extension metadata JSON, expected LogicalType)
         let test_cases = [
             // Geometry with no CRS should be GEOMETRY(srid:0)
-            (r#"{}"#, LogicalType::geometry(Some("srid:0".to_string()))),
+            ("{}", LogicalType::geometry(Some("srid:0".to_string()))),
             // Geometry with string CRS
             (
                 r#"{"crs":"EPSG:4267"}"#,

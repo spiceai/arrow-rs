@@ -1,19 +1,6 @@
-// Licensed to the Apache Software Foundation (ASF) under one
-// or more contributor license agreements.  See the NOTICE file
-// distributed with this work for additional information
-// regarding copyright ownership.  The ASF licenses this file
-// to you under the Apache License, Version 2.0 (the
-// "License"); you may not use this file except in compliance
-// with the License.  You may obtain a copy of the License at
-//
-//   http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing,
-// software distributed under the License is distributed on an
-// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
-// KIND, either express or implied.  See the License for the
-// specific language governing permissions and limitations
-// under the License.
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: See the NOTICE file distributed with this work for additional information regarding copyright ownership
+// SPDX-FileContributor: Licensed to the Apache Software Foundation (ASF) under one or more contributor license agreements
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -95,7 +82,7 @@ impl StructArrayDecoder {
                 // StructArrayDecoder::decode verifies that if the child is not nullable
                 // it doesn't contain any nulls not masked by its parent
                 let nullable = f.is_nullable() || is_nullable;
-                ctx.make_decoder(f.data_type(), nullable)
+                ctx.make_decoder(f, nullable)
             })
             .collect::<Result<Vec<_>, ArrowError>>()?;
 
@@ -248,8 +235,7 @@ impl ArrayDecoder for StructArrayDecoder {
             // Sanity check
             assert_eq!(c.len(), pos.len());
             if let Some(a) = c.nulls() {
-                let nulls_valid =
-                    f.is_nullable() || nulls.as_ref().map(|n| n.contains(a)).unwrap_or_default();
+                let nulls_valid = f.is_nullable() || nulls.as_ref().is_some_and(|n| n.contains(a));
 
                 if !nulls_valid {
                     return Err(ArrowError::JsonError(format!(
@@ -285,7 +271,7 @@ fn build_field_index(fields: &Fields) -> Option<HashMap<String, usize>> {
     for (idx, field) in fields.iter().enumerate() {
         let name = field.name();
         if !map.contains_key(name) {
-            map.insert(name.to_string(), idx);
+            map.insert(name.clone(), idx);
         }
     }
     Some(map)

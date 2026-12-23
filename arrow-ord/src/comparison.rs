@@ -1,19 +1,6 @@
-// Licensed to the Apache Software Foundation (ASF) under one
-// or more contributor license agreements.  See the NOTICE file
-// distributed with this work for additional information
-// regarding copyright ownership.  The ASF licenses this file
-// to you under the Apache License, Version 2.0 (the
-// "License"); you may not use this file except in compliance
-// with the License.  You may obtain a copy of the License at
-//
-//   http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing,
-// software distributed under the License is distributed on an
-// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
-// KIND, either express or implied.  See the License for the
-// specific language governing permissions and limitations
-// under the License.
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: See the NOTICE file distributed with this work for additional information regarding copyright ownership
+// SPDX-FileContributor: Licensed to the Apache Software Foundation (ASF) under one or more contributor license agreements
 
 //! Comparison kernels for `Array`s.
 //!
@@ -48,7 +35,8 @@ where
     let num_bytes = bit_util::ceil(left_len, 8);
 
     let nulls = NullBuffer::union(left.nulls(), right.nulls());
-    let mut bool_buf = MutableBuffer::from_len_zeroed(num_bytes);
+    let mut bool_buf = MutableBuffer::try_from_len_zeroed(num_bytes)
+        .map_err(|e| ArrowError::MemoryError(e.to_string()))?;
     let bool_slice = bool_buf.as_slice_mut();
 
     // if both array slots are valid, check if list contains primitive
@@ -60,7 +48,7 @@ where
             for j in 0..list.len() {
                 if list.is_valid(j) && (left.value(i) == list.value(j)) {
                     bit_util::set_bit(bool_slice, i);
-                    continue;
+                    break;
                 }
             }
         }
@@ -88,7 +76,8 @@ where
     let num_bytes = bit_util::ceil(left_len, 8);
 
     let nulls = NullBuffer::union(left.nulls(), right.nulls());
-    let mut bool_buf = MutableBuffer::from_len_zeroed(num_bytes);
+    let mut bool_buf = MutableBuffer::try_from_len_zeroed(num_bytes)
+        .map_err(|e| ArrowError::MemoryError(e.to_string()))?;
     let bool_slice = &mut bool_buf;
 
     for i in 0..left_len {
@@ -100,7 +89,7 @@ where
             for j in 0..list.len() {
                 if list.is_valid(j) && (left.value(i) == list.value(j)) {
                     bit_util::set_bit(bool_slice, i);
-                    continue;
+                    break;
                 }
             }
         }
@@ -974,7 +963,7 @@ mod tests {
     test_binary_scalar!(
         test_binary_array_eq_scalar,
         vec![b"arrow", b"parquet", b"datafusion", b"flight", &[0xff, 0xf8]],
-        "arrow".as_bytes(),
+        b"arrow",
         crate::cmp::eq,
         vec![true, false, false, false, false]
     );
@@ -989,7 +978,7 @@ mod tests {
     test_binary_scalar!(
         test_binary_array_neq_scalar,
         vec![b"arrow", b"parquet", b"datafusion", b"flight", &[0xff, 0xf8]],
-        "arrow".as_bytes(),
+        b"arrow",
         crate::cmp::neq,
         vec![false, true, true, true, true]
     );
@@ -1004,7 +993,7 @@ mod tests {
     test_binary_scalar!(
         test_binary_array_lt_scalar,
         vec![b"arrow", b"datafusion", b"flight", b"parquet", &[0xff, 0xf8]],
-        "flight".as_bytes(),
+        b"flight",
         crate::cmp::lt,
         vec![true, true, false, false, false]
     );
@@ -1019,7 +1008,7 @@ mod tests {
     test_binary_scalar!(
         test_binary_array_lt_eq_scalar,
         vec![b"arrow", b"datafusion", b"flight", b"parquet", &[0xff, 0xf8]],
-        "flight".as_bytes(),
+        b"flight",
         crate::cmp::lt_eq,
         vec![true, true, true, false, false]
     );
@@ -1034,7 +1023,7 @@ mod tests {
     test_binary_scalar!(
         test_binary_array_gt_scalar,
         vec![b"arrow", b"datafusion", b"flight", b"parquet", &[0xff, 0xf8]],
-        "flight".as_bytes(),
+        b"flight",
         crate::cmp::gt,
         vec![false, false, false, true, true]
     );
@@ -1049,7 +1038,7 @@ mod tests {
     test_binary_scalar!(
         test_binary_array_gt_eq_scalar,
         vec![b"arrow", b"datafusion", b"flight", b"parquet", &[0xff, 0xf8]],
-        "flight".as_bytes(),
+        b"flight",
         crate::cmp::gt_eq,
         vec![false, false, true, true, true]
     );
@@ -2469,6 +2458,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore)] // Unsupported inline assembly
     fn test_eq_dyn_neq_dyn_float_nan() {
         let array1 = Float16Array::from(vec![f16::NAN, f16::from_f32(7.0), f16::from_f32(8.0), f16::from_f32(8.0), f16::from_f32(10.0)]);
         let array2 = Float16Array::from(
@@ -2499,6 +2489,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore)] // Unsupported inline assembly
     fn test_lt_dyn_lt_eq_dyn_float_nan() {
         let array1 = Float16Array::from(vec![f16::NAN, f16::from_f32(7.0), f16::from_f32(8.0), f16::from_f32(8.0), f16::from_f32(11.0), f16::NAN]);
         let array2 = Float16Array::from(vec![f16::NAN, f16::NAN, f16::from_f32(8.0), f16::from_f32(9.0), f16::from_f32(10.0), f16::from_f32(1.0)]);
@@ -2530,6 +2521,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore)] // Unsupported inline assembly
     fn test_gt_dyn_gt_eq_dyn_float_nan() {
         let array1 = Float16Array::from(vec![f16::NAN, f16::from_f32(7.0), f16::from_f32(8.0), f16::from_f32(8.0), f16::from_f32(11.0), f16::NAN]);
         let array2 = Float16Array::from(vec![f16::NAN, f16::NAN, f16::from_f32(8.0), f16::from_f32(9.0), f16::from_f32(10.0), f16::from_f32(1.0)]);
@@ -2560,6 +2552,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore)] // Unsupported inline assembly
     fn test_eq_dyn_scalar_neq_dyn_scalar_float_nan() {
         let array = Float16Array::from(vec![f16::NAN, f16::from_f32(7.0), f16::from_f32(8.0), f16::from_f32(8.0), f16::from_f32(10.0)]);
         let scalar = Float16Array::new_scalar(f16::NAN);
@@ -2588,6 +2581,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore)] // Unsupported inline assembly
     fn test_lt_dyn_scalar_lt_eq_dyn_scalar_float_nan() {
         let array = Float16Array::from(vec![f16::NAN, f16::from_f32(7.0), f16::from_f32(8.0), f16::from_f32(8.0), f16::from_f32(10.0)]);
         let scalar = Float16Array::new_scalar(f16::NAN);
@@ -2617,6 +2611,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore)] // Unsupported inline assembly
     fn test_gt_dyn_scalar_gt_eq_dyn_scalar_float_nan() {
         let array = Float16Array::from(vec![
            f16::NAN,
@@ -2858,6 +2853,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore)] // Unsupported inline assembly
     fn test_eq_dyn_neq_dyn_dict_non_dict_float_nan() {
         let array1 = Float16Array::from(vec![f16::NAN, f16::from_f32(7.0), f16::from_f32(8.0), f16::from_f32(8.0), f16::from_f32(10.0)]);
         let values = Float16Array::from(vec![f16::NAN, f16::from_f32(8.0), f16::from_f32(10.0)]);
@@ -2894,6 +2890,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore)] // Unsupported inline assembly
     fn test_lt_dyn_lt_eq_dyn_dict_non_dict_float_nan() {
         let array1 = Float16Array::from(vec![f16::NAN, f16::from_f32(7.0), f16::from_f32(8.0), f16::from_f32(8.0), f16::from_f32(11.0), f16::NAN]);
         let values = Float16Array::from(vec![f16::NAN, f16::from_f32(8.0), f16::from_f32(9.0), f16::from_f32(10.0), f16::from_f32(1.0)]);
@@ -2930,6 +2927,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore)] // Unsupported inline assembly
     fn test_gt_dyn_gt_eq_dyn_dict_non_dict_float_nan() {
         let array1 = Float16Array::from(vec![f16::NAN, f16::from_f32(7.0), f16::from_f32(8.0), f16::from_f32(8.0), f16::from_f32(11.0), f16::NAN]);
         let values = Float16Array::from(vec![f16::NAN, f16::from_f32(8.0), f16::from_f32(9.0), f16::from_f32(10.0), f16::from_f32(1.0)]);

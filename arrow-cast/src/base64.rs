@@ -1,19 +1,6 @@
-// Licensed to the Apache Software Foundation (ASF) under one
-// or more contributor license agreements.  See the NOTICE file
-// distributed with this work for additional information
-// regarding copyright ownership.  The ASF licenses this file
-// to you under the Apache License, Version 2.0 (the
-// "License"); you may not use this file except in compliance
-// with the License.  You may obtain a copy of the License at
-//
-//   http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing,
-// software distributed under the License is distributed on an
-// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
-// KIND, either express or implied.  See the License for the
-// specific language governing permissions and limitations
-// under the License.
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: See the NOTICE file distributed with this work for additional information regarding copyright ownership
+// SPDX-FileContributor: Licensed to the Apache Software Foundation (ASF) under one or more contributor license agreements
 
 //! Functions for converting data in [`GenericBinaryArray`] such as [`StringArray`] to/from base64 encoded strings
 //!
@@ -29,6 +16,8 @@ pub use base64::prelude::*;
 
 /// Base64 encode each element of `array` with the provided [`Engine`]
 ///
+/// # Panics
+///
 /// Panics if the `Engine` emits output that is not valid UTF-8. A correct
 /// `Engine` never does, but it is a safe trait so a misbehaving impl could;
 /// validating keeps the returned [`GenericStringArray`] sound (#10284).
@@ -41,7 +30,7 @@ pub fn b64_encode<E: Engine, O: OffsetSizeTrait>(
         encoded_len(len, engine.config().encode_padding()).unwrap()
     });
     let offsets = OffsetBuffer::<O>::from_lengths(lengths);
-    let buffer_len = offsets.last().unwrap().as_usize();
+    let buffer_len = offsets.last().as_usize();
     let mut buffer = vec![0_u8; buffer_len];
     let mut offset = 0;
 
@@ -59,6 +48,10 @@ pub fn b64_encode<E: Engine, O: OffsetSizeTrait>(
 }
 
 /// Base64 decode each element of `array` with the provided [`Engine`]
+///
+/// # Errors
+///
+/// Returns an error if a value is not valid base64 for `engine`.
 pub fn b64_decode<E: Engine, O: OffsetSizeTrait>(
     engine: &E,
     array: &GenericBinaryArray<O>,
@@ -70,9 +63,13 @@ pub fn b64_decode<E: Engine, O: OffsetSizeTrait>(
     offsets.push(O::usize_as(0));
     let mut offset = 0;
 
-    for v in array.iter() {
+    for v in array {
         if let Some(v) = v {
-            let len = engine.decode_slice(v, &mut buffer[offset..]).unwrap();
+            let len = engine
+                .decode_slice(v, &mut buffer[offset..])
+                .map_err(|err| {
+                    ArrowError::InvalidArgumentError(format!("Failed to decode base64: {err}"))
+                })?;
             // This cannot overflow as `len` is less than `v.len()` and `a` is valid
             offset += len;
         }
@@ -89,7 +86,7 @@ pub fn b64_decode<E: Engine, O: OffsetSizeTrait>(
 mod tests {
     use super::*;
     use arrow_array::BinaryArray;
-    use rand::{Rng, rng};
+    use rand::{RngExt, rng};
 
     fn test_engine<E: Engine>(e: &E, a: &BinaryArray) {
         let encoded = b64_encode(e, a);
@@ -103,6 +100,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore)] // Takes too long
     fn test_b64() {
         let mut rng = rng();
         let len = rng.random_range(1024..1050);
@@ -115,6 +113,15 @@ mod tests {
 
         test_engine(&BASE64_STANDARD, &data);
         test_engine(&BASE64_STANDARD_NO_PAD, &data);
+    }
+
+    #[test]
+    fn test_b64_decode_invalid_input() {
+        let data: BinaryArray = vec![Some(b"!!!not base64!!!".to_vec())]
+            .into_iter()
+            .collect();
+        let err = b64_decode(&BASE64_STANDARD, &data).unwrap_err().to_string();
+        assert!(err.contains("Failed to decode base64"), "{err}");
     }
 
     /// Safe-Rust `Engine` that writes invalid UTF-8 into the encode buffer
@@ -149,7 +156,7 @@ mod tests {
             output_buf: &mut [u8],
         ) -> Result<usize, base64::EncodeSliceError> {
             let len = BASE64_STANDARD.encode_slice(input, output_buf)?;
-            for b in output_buf[..len].iter_mut() {
+            for b in &mut output_buf[..len] {
                 *b = 0xFF; // invalid UTF-8, but correct length
             }
             Ok(len)

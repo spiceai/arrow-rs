@@ -1,19 +1,6 @@
-// Licensed to the Apache Software Foundation (ASF) under one
-// or more contributor license agreements.  See the NOTICE file
-// distributed with this work for additional information
-// regarding copyright ownership.  The ASF licenses this file
-// to you under the Apache License, Version 2.0 (the
-// "License"); you may not use this file except in compliance
-// with the License.  You may obtain a copy of the License at
-//
-//   http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing,
-// software distributed under the License is distributed on an
-// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
-// KIND, either express or implied.  See the License for the
-// specific language governing permissions and limitations
-// under the License.
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: See the NOTICE file distributed with this work for additional information regarding copyright ownership
+// SPDX-FileContributor: Licensed to the Apache Software Foundation (ASF) under one or more contributor license agreements
 
 use crate::common::trailers_layer::TrailersLayer;
 use arrow_flight::flight_service_server::{FlightService, FlightServiceServer};
@@ -41,6 +28,7 @@ pub struct TestFixture {
 
 impl TestFixture {
     /// create a new test fixture from the server
+    #[expect(clippy::allow_attributes)] // some issue where expect(dead_code) doesn't fire properly
     #[allow(dead_code)]
     pub async fn new<T: FlightService>(test_server: FlightServiceServer<T>) -> Self {
         // let OS choose a free port
@@ -78,6 +66,7 @@ impl TestFixture {
     }
 
     /// Return a [`Channel`] connected to the TestServer
+    #[expect(clippy::allow_attributes)] // some issue where expect(dead_code) doesn't fire properly
     #[allow(dead_code)]
     pub async fn channel(&self) -> Channel {
         let url = format!("http://{}", self.addr);
@@ -90,6 +79,7 @@ impl TestFixture {
     }
 
     /// Stops the test server and waits for the server to shutdown
+    #[expect(clippy::allow_attributes)] // some issue where expect(dead_code) doesn't fire properly
     #[allow(dead_code)]
     pub async fn shutdown_and_wait(mut self) {
         if let Some(shutdown) = self.shutdown.take() {
