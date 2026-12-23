@@ -58,6 +58,9 @@ fn strip_zero_fraction(s: &[u8]) -> Option<&[u8]> {
 ///
 /// Returns `None` for a number with a fractional part, or one that does not fit an `i128`
 fn parse_exact_integer(s: &[u8]) -> Option<i128> {
+    // The tape holds any run of number characters, so `-` or `0e+` can reach here
+    lexical_core::parse::<f64>(s).ok()?;
+
     let (negative, s) = match s {
         [b'-', rest @ ..] => (true, rest),
         _ => (false, s),
@@ -110,8 +113,9 @@ macro_rules! primitive_parse {
                     return Some(v);
                 }
                 // `2.0` is by far the most common spelling of an integer to get here
-                if let Some(whole) = strip_zero_fraction(s) {
-                    return lexical_core::parse::<Self>(whole).ok();
+                let whole = strip_zero_fraction(s);
+                if let Some(v) = whole.and_then(|w| lexical_core::parse::<Self>(w).ok()) {
+                    return Some(v);
                 }
                 match parse_exact_integer(s) {
                     Some(v) => NumCast::from(v),
@@ -269,6 +273,10 @@ mod tests {
             ("1200e-2", Some(12)),
             ("9007199254740993.0", Some(9_007_199_254_740_993)),
             ("9223372036854775807.000", Some(i64::MAX as i128)),
+            ("", None),
+            ("-", None),
+            ("0e+", None),
+            ("0.0.0", None),
             ("2.5", None),
             ("-0.5", None),
             ("1.25e1", None),

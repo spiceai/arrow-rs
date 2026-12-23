@@ -2926,7 +2926,8 @@ mod tests {
         };
 
         // Text: a number with a fractional part is an error, not a truncated integer
-        for number in ["2.5", "-0.5", "1e-1", "9007199254740993.5"] {
+        // and so is a malformed one
+        for number in ["2.5", "-0.5", "1e-1", "9007199254740993.5", "-", "0e+"] {
             let json = format!("{{\"a\": {number}}}");
             let err = read(DataType::Int64, &json, false).unwrap_err().to_string();
             assert_eq!(
@@ -2943,6 +2944,11 @@ mod tests {
         assert_eq!(
             batch.column(0).as_primitive::<Int64Type>().values(),
             &[2, 2_000, 9_007_199_254_740_993, -15]
+        );
+        let batch = read(DataType::UInt8, r#"{"a": -0.0} {"a": -0e0}"#, false).unwrap();
+        assert_eq!(
+            batch.column(0).as_primitive::<UInt8Type>().values(),
+            &[0, 0]
         );
         for number in ["256.0", "2.56e2", "-1.0"] {
             let json = format!("{{\"a\": {number}}}");
@@ -2963,6 +2969,8 @@ mod tests {
         );
         let batch = decode(DataType::Int64, json!(2.0)).unwrap();
         assert_eq!(batch.column(0).as_primitive::<Int64Type>().value(0), 2);
+        let batch = decode(DataType::UInt8, json!(-0.0)).unwrap();
+        assert_eq!(batch.column(0).as_primitive::<UInt8Type>().value(0), 0);
         let batch = decode(DataType::Float64, json!(2.5)).unwrap();
         assert_eq!(batch.column(0).as_primitive::<Float64Type>().value(0), 2.5);
     }
