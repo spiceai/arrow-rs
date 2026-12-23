@@ -3434,6 +3434,68 @@ mod tests {
     }
 
     #[test]
+    fn test_integer_column_rejects_fractional_number() {
+        let schema = |data_type| Arc::new(Schema::new(vec![Field::new("a", data_type, true)]));
+        let read = |data_type, json: &str, ignore_type_conflicts| {
+            ReaderBuilder::new(schema(data_type))
+                .with_ignore_type_conflicts(ignore_type_conflicts)
+                .build(Cursor::new(json.to_string()))
+                .unwrap()
+                .next()
+                .unwrap()
+        };
+
+        // Text: a number with a fractional part is an error, not a truncated integer
+        // and so is a malformed one
+        for number in ["2.5", "-0.5", "1e-1", "9007199254740993.5", "-", "0e+"] {
+            let json = format!("{{\"a\": {number}}}");
+            let err = read(DataType::Int64, &json, false).unwrap_err().to_string();
+            assert_eq!(
+                err,
+                format!("Json error: whilst decoding field 'a': failed to parse {number} as Int64")
+            );
+            let batch = read(DataType::Int64, &json, true).unwrap();
+            assert!(batch.column(0).is_null(0), "{number}");
+        }
+
+        // Text: other spellings of an integer keep their exact value
+        let json = r#"{"a": 2.0} {"a": 2e3} {"a": 9007199254740993.0} {"a": -1.5e1}"#;
+        let batch = read(DataType::Int64, json, false).unwrap();
+        assert_eq!(
+            batch.column(0).as_primitive::<Int64Type>().values(),
+            &[2, 2_000, 9_007_199_254_740_993, -15]
+        );
+        let batch = read(DataType::UInt8, r#"{"a": -0.0} {"a": -0e0}"#, false).unwrap();
+        assert_eq!(
+            batch.column(0).as_primitive::<UInt8Type>().values(),
+            &[0, 0]
+        );
+        for number in ["256.0", "2.56e2", "-1.0"] {
+            let json = format!("{{\"a\": {number}}}");
+            assert!(read(DataType::UInt8, &json, false).is_err(), "{number}");
+        }
+
+        // Serialized values follow the same rule
+        let decode = |data_type, value: serde_json::Value| {
+            let mut decoder = ReaderBuilder::new(schema(data_type))
+                .build_decoder()
+                .unwrap();
+            decoder.serialize(&[json!({ "a": value })]).unwrap();
+            decoder.flush().map(Option::unwrap)
+        };
+        assert_eq!(
+            decode(DataType::Int64, json!(2.5)).unwrap_err().to_string(),
+            "Json error: whilst decoding field 'a': failed to parse 2.5 as Int64"
+        );
+        let batch = decode(DataType::Int64, json!(2.0)).unwrap();
+        assert_eq!(batch.column(0).as_primitive::<Int64Type>().value(0), 2);
+        let batch = decode(DataType::UInt8, json!(-0.0)).unwrap();
+        assert_eq!(batch.column(0).as_primitive::<UInt8Type>().value(0), 0);
+        let batch = decode(DataType::Float64, json!(2.5)).unwrap();
+        assert_eq!(batch.column(0).as_primitive::<Float64Type>().value(0), 2.5);
+    }
+
+    #[test]
     fn test_coercing_primitive_into_string_decoder() {
         let buf = &format!(
             r#"[{{"a": 1, "b": "A", "c": "T"}}, {{"a": 2, "b": "BB", "c": "F"}}, {{"a": {}, "b": 123, "c": false}}, {{"a": {}, "b": 789, "c": true}}]"#,
@@ -3855,7 +3917,7 @@ mod tests {
 
         assert!(batch.column(2).as_primitive::<Int32Type>().iter().eq([
             Some(42),
-            Some(1),
+            None, // 1.234 is not an Int32
             None,
             None,
             None,
