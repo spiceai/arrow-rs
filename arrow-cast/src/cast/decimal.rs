@@ -1183,6 +1183,9 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cast::cast;
+    use arrow_array::{Decimal64Array, Decimal128Array, Decimal256Array};
+    use std::sync::Arc;
 
     #[test]
     fn test_float_to_decimal() {
@@ -1372,5 +1375,88 @@ mod tests {
     fn test_rescale_decimal_invalid_output_precision_scale_returns_none() {
         let result = rescale_decimal::<Decimal128Type, Decimal128Type>(123_i128, 38, 38, 39, 39);
         assert_eq!(result, None);
+    }
+
+    fn create_decimal64_array(
+        values: Vec<Option<i64>>,
+        precision: u8,
+        scale: i8,
+    ) -> Result<Decimal64Array, ArrowError> {
+        Decimal64Array::from(values).with_precision_and_scale(precision, scale)
+    }
+
+    fn create_decimal128_array(
+        values: Vec<Option<i128>>,
+        precision: u8,
+        scale: i8,
+    ) -> Result<Decimal128Array, ArrowError> {
+        Decimal128Array::from(values).with_precision_and_scale(precision, scale)
+    }
+
+    fn create_decimal256_array(
+        values: Vec<Option<i256>>,
+        precision: u8,
+        scale: i8,
+    ) -> Result<Decimal256Array, ArrowError> {
+        Decimal256Array::from(values).with_precision_and_scale(precision, scale)
+    }
+
+    /// Regression test for <https://github.com/spiceai/spiceai/issues/13978>: round from the
+    /// exact value, not from a coefficient already widened to a float.
+    #[test]
+    fn test_cast_decimal_to_float_is_correctly_rounded() {
+        // Decimal128(38, 20): 47.5 -> coefficient 4_750_000_000_000_000_000_000 (> 2^53).
+        let coeff: i128 = 475 * 10_i128.pow(19);
+        let array = create_decimal128_array(vec![Some(coeff)], 38, 20).unwrap();
+        let result = cast(&(Arc::new(array) as ArrayRef), &DataType::Float64).unwrap();
+        assert_eq!(result.as_primitive::<Float64Type>().value(0), 47.5);
+
+        // Confirm the old widen-then-divide arithmetic was actually wrong here.
+        let widened = coeff as f64 / 10_f64.powi(20);
+        assert_ne!(widened, 47.5);
+
+        // Decimal64(18, 7): a coefficient (> 2^53) that is *not* exactly
+        // representable, so widening rounds it one ULP off.
+        let array = create_decimal64_array(vec![Some(43_108_922_322_810_111)], 18, 7).unwrap();
+        let result = cast(&(Arc::new(array) as ArrayRef), &DataType::Float64).unwrap();
+        assert_eq!(
+            result.as_primitive::<Float64Type>().value(0).to_bits(),
+            0x41f0_0f2f_ec84_7f05
+        );
+
+        // Decimal256(50, 20): same 47.5 case through the i256 path.
+        let array = create_decimal256_array(vec![Some(i256::from_i128(coeff))], 50, 20).unwrap();
+        let result = cast(&(Arc::new(array) as ArrayRef), &DataType::Float64).unwrap();
+        assert_eq!(result.as_primitive::<Float64Type>().value(0), 47.5);
+
+        // Nulls survive, and small fast-path values still convert.
+        let array = create_decimal128_array(vec![Some(12_345_678), None], 38, 4).unwrap();
+        let result = cast(&(Arc::new(array) as ArrayRef), &DataType::Float64).unwrap();
+        let result = result.as_primitive::<Float64Type>();
+        assert_eq!(result.value(0), 1234.5678);
+        assert!(result.is_null(1));
+    }
+
+    #[test]
+    fn test_cast_decimal_to_float32_avoids_double_rounding() {
+        // Just below an f32 midpoint, within half an f64 ULP: going through f64 lands one
+        // ULP above the correctly rounded f32.
+        let coeff: i128 = 1_788_234_233_856_201; // 17.88234233856201 at scale 14
+        let array = create_decimal128_array(vec![Some(coeff)], 16, 14).unwrap();
+        let result = cast(&(Arc::new(array) as ArrayRef), &DataType::Float32).unwrap();
+        let value = result.as_primitive::<Float32Type>().value(0);
+
+        // Correctly-rounded f32 (single rounding straight from the decimal digits).
+        assert_eq!(value.to_bits(), 0x418f_0f09);
+        assert_eq!(
+            value.to_bits(),
+            "17.88234233856201".parse::<f32>().unwrap().to_bits()
+        );
+
+        // The double-rounded f64->f32 path lands one ULP away; assert we did NOT
+        // take it, so this test fails if the fallback regresses to widening.
+        let double_rounded = "17.88234233856201".parse::<f64>().unwrap() as f32;
+        assert_eq!(double_rounded.to_bits(), 0x418f_0f0a);
+        assert_ne!(value.to_bits(), double_rounded.to_bits());
     }
 }
