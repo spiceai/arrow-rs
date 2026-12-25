@@ -1,22 +1,10 @@
-// Licensed to the Apache Software Foundation (ASF) under one
-// or more contributor license agreements.  See the NOTICE file
-// distributed with this work for additional information
-// regarding copyright ownership.  The ASF licenses this file
-// to you under the Apache License, Version 2.0 (the
-// "License"); you may not use this file except in compliance
-// with the License.  You may obtain a copy of the License at
-//
-//   http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing,
-// software distributed under the License is distributed on an
-// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
-// KIND, either express or implied.  See the License for the
-// specific language governing permissions and limitations
-// under the License.
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: See the NOTICE file distributed with this work for additional information regarding copyright ownership
+// SPDX-FileContributor: Licensed to the Apache Software Foundation (ASF) under one or more contributor license agreements
 
 use crate::data_type::AsBytes;
 use hashbrown::HashTable;
+use std::fmt::Debug;
 
 const DEFAULT_DEDUP_CAPACITY: usize = 4096;
 
@@ -33,7 +21,6 @@ pub trait Storage {
     fn push(&mut self, value: &Self::Value) -> Self::Key;
 
     /// Return an estimate of the memory used in this storage, in bytes
-    #[allow(dead_code)] // not used in parquet_derive, so is dead there
     fn estimated_memory_size(&self) -> usize;
 }
 
@@ -59,6 +46,13 @@ impl<S: Storage> Interner<S> {
     }
 
     /// Intern the value, returning the interned key, and if this was a new value
+    ///
+    /// The dictionary encoder calls this once per value, so it and the hash probe
+    /// of `HashTable::entry` must be inlined into the caller's loop. Without
+    /// `#[inline]` (and hashbrown's `inline-more` feature) each has a single copy,
+    /// and whether it is inlined depends on how rustc splits the crate into
+    /// codegen units, so unrelated changes can turn it into a call per value.
+    #[inline]
     pub fn intern(&mut self, value: &S::Value) -> S::Key {
         let hash = self.state.hash_one(value.as_bytes());
 
@@ -75,7 +69,6 @@ impl<S: Storage> Interner<S> {
     }
 
     /// Return estimate of the memory used, in bytes
-    #[allow(dead_code)] // not used in parquet_derive, so is dead there
     pub fn estimated_memory_size(&self) -> usize {
         self.storage.estimated_memory_size() + self.dedup.allocation_size()
     }
@@ -83,11 +76,5 @@ impl<S: Storage> Interner<S> {
     /// Returns the storage for this interner
     pub fn storage(&self) -> &S {
         &self.storage
-    }
-
-    /// Unwraps the inner storage
-    #[cfg(feature = "arrow")]
-    pub fn into_inner(self) -> S {
-        self.storage
     }
 }

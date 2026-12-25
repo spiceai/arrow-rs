@@ -1,27 +1,16 @@
-// Licensed to the Apache Software Foundation (ASF) under one
-// or more contributor license agreements.  See the NOTICE file
-// distributed with this work for additional information
-// regarding copyright ownership.  The ASF licenses this file
-// to you under the Apache License, Version 2.0 (the
-// "License"); you may not use this file except in compliance
-// with the License.  You may obtain a copy of the License at
-//
-//   http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing,
-// software distributed under the License is distributed on an
-// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
-// KIND, either express or implied.  See the License for the
-// specific language governing permissions and limitations
-// under the License.
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: See the NOTICE file distributed with this work for additional information regarding copyright ownership
+// SPDX-FileContributor: Licensed to the Apache Software Foundation (ASF) under one or more contributor license agreements
 
 use crate::DataType;
+use crate::Field;
+use crate::Metadata;
+use std::fmt;
 use std::fmt::Display;
-use std::{collections::HashMap, fmt};
 
 impl Display for DataType {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fn format_metadata(metadata: &HashMap<String, String>) -> String {
+        fn format_metadata(metadata: &Metadata) -> String {
             format!("{}", FormatMetadata(metadata))
         }
 
@@ -35,6 +24,15 @@ impl Display for DataType {
             let data_type = field.data_type();
             let metadata_str = format_metadata(field.metadata());
             format!("{name:?}: {maybe_nullable}{data_type}{metadata_str}")
+        }
+
+        fn format_list_field_name(name: &str) -> String {
+            if name == "item" {
+                String::new()
+            } else {
+                let escaped: String = name.chars().flat_map(char::escape_debug).collect();
+                format!(", field: '{escaped}'")
+            }
         }
 
         // A lot of these can still be improved a lot.
@@ -96,11 +94,7 @@ impl Display for DataType {
                 let name = field.name();
                 let maybe_nullable = format_nullability(field);
                 let data_type = field.data_type();
-                let field_name_str = if name == "item" {
-                    String::default()
-                } else {
-                    format!(", field: '{name}'")
-                };
+                let field_name_str = format_list_field_name(name);
                 let metadata_str = format_metadata(field.metadata());
 
                 // e.g. `LargeList(non-null Uint32)
@@ -113,11 +107,7 @@ impl Display for DataType {
                 let name = field.name();
                 let maybe_nullable = format_nullability(field);
                 let data_type = field.data_type();
-                let field_name_str = if name == "item" {
-                    String::default()
-                } else {
-                    format!(", field: '{name}'")
-                };
+                let field_name_str = format_list_field_name(name);
                 let metadata_str = format_metadata(field.metadata());
 
                 write!(
@@ -172,19 +162,33 @@ impl Display for DataType {
                 Ok(())
             }
             Self::RunEndEncoded(run_ends_field, values_field) => {
+                let default_names = run_ends_field.name() == Field::REE_RUN_ENDS_FIELD_DEFAULT_NAME
+                    && values_field.name() == Field::REE_VALUES_FIELD_DEFAULT_NAME;
+                let no_metadata =
+                    run_ends_field.metadata().is_empty() && values_field.metadata().is_empty();
                 write!(f, "RunEndEncoded(")?;
-                let run_ends_str = format_field(run_ends_field);
-                let values_str = format_field(values_field);
-
-                write!(f, "{run_ends_str}, {values_str})")?;
+                if default_names && no_metadata {
+                    let re_null = format_nullability(run_ends_field);
+                    let v_null = format_nullability(values_field);
+                    write!(
+                        f,
+                        "{re_null}{}, {v_null}{})",
+                        run_ends_field.data_type(),
+                        values_field.data_type(),
+                    )?;
+                } else {
+                    let run_ends_str = format_field(run_ends_field);
+                    let values_str = format_field(values_field);
+                    write!(f, "{run_ends_str}, {values_str})")?;
+                }
                 Ok(())
             }
         }
     }
 }
 
-/// Adapter to format a metadata HashMap consistently.
-struct FormatMetadata<'a>(&'a HashMap<String, String>);
+/// Adapter to format [`Metadata`] consistently.
+struct FormatMetadata<'a>(&'a Metadata);
 
 impl fmt::Display for FormatMetadata<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -192,10 +196,9 @@ impl fmt::Display for FormatMetadata<'_> {
         if metadata.is_empty() {
             Ok(())
         } else {
-            let mut entries: Vec<(&String, &String)> = metadata.iter().collect();
-            entries.sort_by(|a, b| a.0.cmp(b.0));
+            // `Metadata` iterates in sorted key order
             write!(f, ", metadata: ")?;
-            f.debug_map().entries(entries).finish()
+            f.debug_map().entries(metadata.iter()).finish()
         }
     }
 }
@@ -203,11 +206,22 @@ impl fmt::Display for FormatMetadata<'_> {
 #[cfg(test)]
 mod tests {
 
+    use std::collections::HashMap;
     use std::sync::Arc;
 
     use crate::Field;
 
     use super::*;
+
+    #[test]
+    fn test_display_escaped_list_field_name() {
+        let field = Arc::new(Field::new("a'b\\c\"d\n", DataType::Int32, true));
+        let data_type = DataType::List(field);
+        assert_eq!(
+            data_type.to_string(),
+            r#"List(Int32, field: 'a\'b\\c\"d\n')"#
+        );
+    }
 
     #[test]
     fn test_display_list() {
@@ -432,11 +446,11 @@ mod tests {
     #[test]
     fn test_display_map() {
         let entry_field = Field::new(
-            "entries",
+            Field::MAP_ENTRIES_FIELD_DEFAULT_NAME,
             DataType::Struct(
                 vec![
-                    Field::new("key", DataType::Utf8, false),
-                    Field::new("value", DataType::Int32, true),
+                    Field::new(Field::MAP_KEY_FIELD_DEFAULT_NAME, DataType::Utf8, false),
+                    Field::new(Field::MAP_VALUE_FIELD_DEFAULT_NAME, DataType::Int32, true),
                 ]
                 .into(),
             ),
@@ -450,11 +464,11 @@ mod tests {
 
         // Test with metadata
         let mut entry_field_with_metadata = Field::new(
-            "entries",
+            Field::MAP_ENTRIES_FIELD_DEFAULT_NAME,
             DataType::Struct(
                 vec![
-                    Field::new("key", DataType::Utf8, false),
-                    Field::new("value", DataType::Int32, true),
+                    Field::new(Field::MAP_KEY_FIELD_DEFAULT_NAME, DataType::Utf8, false),
+                    Field::new(Field::MAP_VALUE_FIELD_DEFAULT_NAME, DataType::Int32, true),
                 ]
                 .into(),
             ),
@@ -473,24 +487,96 @@ mod tests {
 
     #[test]
     fn test_display_run_end_encoded() {
-        let run_ends_field = Arc::new(Field::new("run_ends", DataType::UInt32, false));
-        let values_field = Arc::new(Field::new("values", DataType::Int32, true));
-        let ree_data_type = DataType::RunEndEncoded(run_ends_field.clone(), values_field.clone());
-        let ree_data_type_string = ree_data_type.to_string();
-        let expected_string = "RunEndEncoded(\"run_ends\": non-null UInt32, \"values\": Int32)";
-        assert_eq!(ree_data_type_string, expected_string);
+        // Compact form: default field names
+        let run_ends_field = Arc::new(Field::new(
+            Field::REE_RUN_ENDS_FIELD_DEFAULT_NAME,
+            DataType::UInt32,
+            false,
+        ));
+        let values_field = Arc::new(Field::new(
+            Field::REE_VALUES_FIELD_DEFAULT_NAME,
+            DataType::Int32,
+            true,
+        ));
+        let ree = DataType::RunEndEncoded(run_ends_field.clone(), values_field.clone());
+        assert_eq!(ree.to_string(), "RunEndEncoded(non-null UInt32, Int32)");
 
-        // Test with metadata
-        let mut run_ends_field_with_metadata = Field::new("run_ends", DataType::UInt32, false);
-        let metadata = HashMap::from([("key".to_string(), "value".to_string())]);
-        run_ends_field_with_metadata.set_metadata(metadata);
-        let ree_data_type_with_metadata =
-            DataType::RunEndEncoded(Arc::new(run_ends_field_with_metadata), values_field.clone());
-        let ree_data_type_with_metadata_string = ree_data_type_with_metadata.to_string();
-        let expected_string_with_metadata = "RunEndEncoded(\"run_ends\": non-null UInt32, metadata: {\"key\": \"value\"}, \"values\": Int32)";
+        // Compact form: non-null values
+        let run_ends_field = Arc::new(Field::new(
+            Field::REE_RUN_ENDS_FIELD_DEFAULT_NAME,
+            DataType::Int32,
+            false,
+        ));
+        let values_field_str = Arc::new(Field::new(
+            Field::REE_VALUES_FIELD_DEFAULT_NAME,
+            DataType::Utf8,
+            false,
+        ));
+        let ree2 = DataType::RunEndEncoded(run_ends_field, values_field_str);
         assert_eq!(
-            ree_data_type_with_metadata_string,
-            expected_string_with_metadata
+            ree2.to_string(),
+            "RunEndEncoded(non-null Int32, non-null Utf8)"
+        );
+
+        // Verbose form: metadata on values field triggers verbose form
+        let run_ends_field = Arc::new(Field::new(
+            Field::REE_RUN_ENDS_FIELD_DEFAULT_NAME,
+            DataType::Int32,
+            false,
+        ));
+        let mut values_with_meta =
+            Field::new(Field::REE_VALUES_FIELD_DEFAULT_NAME, DataType::Utf8, true);
+        values_with_meta.set_metadata(HashMap::from([("k".to_string(), "v".to_string())]));
+        let ree_meta = DataType::RunEndEncoded(run_ends_field, Arc::new(values_with_meta));
+        assert_eq!(
+            ree_meta.to_string(),
+            "RunEndEncoded(\"run_ends\": non-null Int32, \"values\": Utf8, metadata: {\"k\": \"v\"})"
+        );
+
+        // Verbose form: non-default field name on values
+        let run_ends_field = Arc::new(Field::new(
+            Field::REE_RUN_ENDS_FIELD_DEFAULT_NAME,
+            DataType::Int32,
+            false,
+        ));
+        let named_values = Arc::new(Field::new("named_values", DataType::Utf8, false));
+        let ree3 = DataType::RunEndEncoded(run_ends_field, named_values);
+        assert_eq!(
+            ree3.to_string(),
+            "RunEndEncoded(\"run_ends\": non-null Int32, \"named_values\": non-null Utf8)"
+        );
+
+        // Verbose form: non-default field name on run_ends
+        let custom_re = Arc::new(Field::new("re", DataType::Int32, false));
+        let values_field = Arc::new(Field::new(
+            Field::REE_VALUES_FIELD_DEFAULT_NAME,
+            DataType::Int32,
+            true,
+        ));
+        let ree4 = DataType::RunEndEncoded(custom_re, values_field);
+        assert_eq!(
+            ree4.to_string(),
+            "RunEndEncoded(\"re\": non-null Int32, \"values\": Int32)"
+        );
+
+        // Verbose form: metadata on both fields
+        let mut run_ends_with_meta = Field::new(
+            Field::REE_RUN_ENDS_FIELD_DEFAULT_NAME,
+            DataType::Int32,
+            false,
+        );
+        run_ends_with_meta.set_metadata(HashMap::from([(
+            "source".to_string(),
+            "encoder".to_string(),
+        )]));
+        let mut values_with_meta2 =
+            Field::new(Field::REE_VALUES_FIELD_DEFAULT_NAME, DataType::Utf8, true);
+        values_with_meta2.set_metadata(HashMap::from([("locale".to_string(), "en".to_string())]));
+        let ree5 =
+            DataType::RunEndEncoded(Arc::new(run_ends_with_meta), Arc::new(values_with_meta2));
+        assert_eq!(
+            ree5.to_string(),
+            "RunEndEncoded(\"run_ends\": non-null Int32, metadata: {\"source\": \"encoder\"}, \"values\": Utf8, metadata: {\"locale\": \"en\"})"
         );
     }
 

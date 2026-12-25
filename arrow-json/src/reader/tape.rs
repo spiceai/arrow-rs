@@ -1,19 +1,6 @@
-// Licensed to the Apache Software Foundation (ASF) under one
-// or more contributor license agreements.  See the NOTICE file
-// distributed with this work for additional information
-// regarding copyright ownership.  The ASF licenses this file
-// to you under the Apache License, Version 2.0 (the
-// "License"); you may not use this file except in compliance
-// with the License.  You may obtain a copy of the License at
-//
-//   http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing,
-// software distributed under the License is distributed on an
-// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
-// KIND, either express or implied.  See the License for the
-// specific language governing permissions and limitations
-// under the License.
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: See the NOTICE file distributed with this work for additional information regarding copyright ownership
+// SPDX-FileContributor: Licensed to the Apache Software Foundation (ASF) under one or more contributor license agreements
 
 use crate::reader::serializer::TapeSerializer;
 use arrow_schema::ArrowError;
@@ -29,8 +16,16 @@ use std::fmt::Write;
 /// Uses `u32` for offsets to ensure `TapeElement` is 64-bits. A future
 /// iteration may increase this to a custom `u56` type.
 ///
+/// Numbers take more than one form, and matches must handle all of them. Parsing JSON
+/// text always yields [`Self::Number`], holding the value textually (read via
+/// [`Tape::get_string`]). Serializing Rust values (see
+/// [`Decoder::serialize`](super::Decoder::serialize)) yields [`Self::I32`],
+/// [`Self::I64`], [`Self::F32`] or [`Self::F64`] — 64-bit values spanning two
+/// elements, high bits first — or [`Self::Number`] for integers exceeding `i64`.
+///
 /// [simdjson]: https://github.com/simdjson/simdjson/blob/master/doc/tape.md
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum TapeElement {
     /// The start of an object, i.e. `{`
     ///
@@ -90,6 +85,9 @@ pub enum TapeElement {
 /// The first element is always [`TapeElement::Null`]
 ///
 /// This approach to decoding JSON is inspired by [simdjson]
+///
+/// String data is copied into the tape with escapes resolved, so [`Tape::get_string`]
+/// borrows from the tape, not the input. A `Tape` is read, never constructed.
 ///
 /// [simdjson]: https://github.com/simdjson/simdjson/blob/master/doc/tape.md
 #[derive(Debug)]
@@ -216,6 +214,13 @@ impl<'a> Tape<'a> {
 /// States based on <https://www.json.org/json-en.html>
 #[derive(Debug, Copy, Clone)]
 enum DecoderState {
+    /// Decoding a top-level list, where each element is
+    /// treated as an individual row
+    ///
+    /// This can only appear as the first element on the stack,
+    /// and it is valid to flush a batch when this is the only
+    /// state on the stack
+    TopLevelList,
     /// Decoding an object
     ///
     /// Contains index of start [`TapeElement::StartObject`]
@@ -233,7 +238,7 @@ enum DecoderState {
     ///
     /// Consists of a `(low surrogate, high surrogate, decoded length)`
     Unicode(u16, u16, u8),
-    /// A boolean or null literal
+    /// A boolean, null, or enabled nonfinite number literal
     ///
     /// Consists of `(literal, decoded length)`
     Literal(Literal, u8),
@@ -242,6 +247,7 @@ enum DecoderState {
 impl DecoderState {
     fn as_str(&self) -> &'static str {
         match self {
+            DecoderState::TopLevelList => "top-level list",
             DecoderState::Object(_) => "object",
             DecoderState::List(_) => "list",
             DecoderState::String => "string",
@@ -260,14 +266,23 @@ enum Literal {
     Null,
     True,
     False,
+    NaN,
+    Infinity,
+    NegativeInfinity,
 }
 
 impl Literal {
-    fn element(&self) -> TapeElement {
+    fn element(&self, bytes: &mut Vec<u8>, offsets: &mut Vec<usize>) -> TapeElement {
         match self {
             Literal::Null => TapeElement::Null,
             Literal::True => TapeElement::True,
             Literal::False => TapeElement::False,
+            Literal::NaN | Literal::Infinity | Literal::NegativeInfinity => {
+                let index = offsets.len() - 1;
+                bytes.extend_from_slice(self.bytes());
+                offsets.push(bytes.len());
+                TapeElement::Number(index as _)
+            }
         }
     }
 
@@ -276,6 +291,9 @@ impl Literal {
             Literal::Null => "null",
             Literal::True => "true",
             Literal::False => "false",
+            Literal::NaN => "NaN",
+            Literal::Infinity => "Infinity",
+            Literal::NegativeInfinity => "-Infinity",
         }
     }
 
@@ -295,7 +313,9 @@ macro_rules! next {
 }
 
 /// Implements a state machine for decoding JSON to a tape
+#[derive(Debug)]
 pub struct TapeDecoder {
+    /// The decoded elements
     elements: Vec<TapeElement>,
 
     /// The number of rows decoded, including any in progress if `!stack.is_empty()`
@@ -303,6 +323,15 @@ pub struct TapeDecoder {
 
     /// Number of rows to read per batch
     batch_size: usize,
+
+    /// Whether to flatten top-level arrays into the stream of JSON rows,
+    /// meaning that each of their elements will be treated as an individual row
+    ///
+    /// When `false` (the default), the entire top-level array will be treated as one row
+    flatten_top_level_arrays: bool,
+
+    /// Whether to accept nonstandard NaN and Infinity number literals
+    allow_non_finite_floats: bool,
 
     /// A buffer of parsed string data
     ///
@@ -317,10 +346,29 @@ pub struct TapeDecoder {
     stack: Vec<DecoderState>,
 }
 
+/// Configuration for a `TapeDecoder`.
+#[derive(Clone, Copy, Debug)]
+pub struct TapeDecoderOptions {
+    /// The batch size
+    pub batch_size: usize,
+    /// The estimated number of fields in each row
+    pub num_fields: usize,
+    /// Whether to flatten top-level arrays
+    pub flatten_top_level_arrays: bool,
+    /// Whether to accept nonstandard NaN and Infinity number literals
+    pub allow_non_finite_floats: bool,
+}
+
 impl TapeDecoder {
-    /// Create a new [`TapeDecoder`] with the provided batch size
-    /// and an estimated number of fields in each row
-    pub fn new(batch_size: usize, num_fields: usize) -> Self {
+    /// Create a new [`TapeDecoder`] with the provided options
+    pub fn new(options: TapeDecoderOptions) -> Self {
+        let TapeDecoderOptions {
+            batch_size,
+            num_fields,
+            flatten_top_level_arrays,
+            allow_non_finite_floats,
+        } = options;
+
         let tokens_per_row = 2 + num_fields * 2;
         let mut offsets = Vec::with_capacity(batch_size * (num_fields * 2) + 1);
         offsets.push(0);
@@ -332,6 +380,8 @@ impl TapeDecoder {
             offsets,
             elements,
             batch_size,
+            flatten_top_level_arrays,
+            allow_non_finite_floats,
             cur_row: 0,
             bytes: Vec::with_capacity(num_fields * 2 * 8),
             stack: Vec::with_capacity(10),
@@ -346,18 +396,51 @@ impl TapeDecoder {
                 Some(l) => l,
                 None => {
                     iter.skip_whitespace();
-                    if iter.is_empty() || self.cur_row >= self.batch_size {
+                    if self.cur_row >= self.batch_size {
                         break;
                     }
 
-                    // Start of row
-                    self.cur_row += 1;
-                    self.stack.push(DecoderState::Value);
+                    match iter.peek() {
+                        Some(b'[') if self.flatten_top_level_arrays => {
+                            // Consume the `[` without writing it
+                            iter.next();
+                            self.stack.push(DecoderState::TopLevelList);
+                        }
+                        Some(_) => {
+                            // Start of row
+                            self.cur_row += 1;
+                            self.stack.push(DecoderState::Value);
+                        }
+                        None => break,
+                    }
+
+                    // There is now a top-most state to process
                     self.stack.last_mut().unwrap()
                 }
             };
 
             match state {
+                // Decoding a top-level list
+                DecoderState::TopLevelList => {
+                    iter.advance_until(|b| !json_whitespace(b) && b != b',');
+                    if self.cur_row >= self.batch_size {
+                        break;
+                    }
+
+                    match iter.peek() {
+                        Some(b']') => {
+                            // Consume the `]` without writing it
+                            iter.next();
+                            self.stack.pop();
+                        }
+                        Some(_) => {
+                            // Start of row
+                            self.cur_row += 1;
+                            self.stack.push(DecoderState::Value);
+                        }
+                        None => break,
+                    }
+                }
                 // Decoding an object
                 DecoderState::Object(start_idx) => {
                     iter.advance_until(|b| !json_whitespace(b) && b != b',');
@@ -413,9 +496,15 @@ impl TapeDecoder {
                     iter.skip_whitespace();
                     *state = match next!(iter) {
                         b'"' => DecoderState::String,
-                        b @ b'-' | b @ b'0'..=b'9' => {
+                        b @ (b'-' | b'0'..=b'9') => {
                             self.bytes.push(b);
                             DecoderState::Number
+                        }
+                        b'N' if self.allow_non_finite_floats => {
+                            DecoderState::Literal(Literal::NaN, 1)
+                        }
+                        b'I' if self.allow_non_finite_floats => {
+                            DecoderState::Literal(Literal::Infinity, 1)
                         }
                         b'n' => DecoderState::Literal(Literal::Null, 1),
                         b'f' => DecoderState::Literal(Literal::False, 1),
@@ -433,7 +522,17 @@ impl TapeDecoder {
                         b => return Err(err(b, "parsing value")),
                     };
                 }
-                DecoderState::Number => {
+                state @ DecoderState::Number => {
+                    // A leading minus may have arrived in the previous input buffer.
+                    if self.allow_non_finite_floats
+                        && iter.peek() == Some(b'I')
+                        && self.bytes.last() == Some(&b'-')
+                        && self.bytes.len() == self.offsets[self.offsets.len() - 1] + 1
+                    {
+                        self.bytes.pop();
+                        *state = DecoderState::Literal(Literal::NegativeInfinity, 1);
+                        continue;
+                    }
                     let s = iter.advance_until(|b| {
                         !matches!(b, b'0'..=b'9' | b'-' | b'+' | b'.' | b'e' | b'E')
                     });
@@ -463,7 +562,7 @@ impl TapeDecoder {
                         }
                     }
                     if *idx == bytes.len() as u8 {
-                        let element = literal.element();
+                        let element = literal.element(&mut self.bytes, &mut self.offsets);
                         self.stack.pop();
                         self.elements.push(element);
                     }
@@ -554,16 +653,20 @@ impl TapeDecoder {
     /// True if the decoder is part way through decoding a row. If so, calling [`Self::finish`]
     /// would return an error.
     pub fn has_partial_row(&self) -> bool {
-        !self.stack.is_empty()
+        !matches!(self.stack.last(), None | Some(DecoderState::TopLevelList))
     }
 
     /// Finishes the current [`Tape`]
     pub fn finish(&self) -> Result<Tape<'_>, ArrowError> {
-        if let Some(b) = self.stack.last() {
-            return Err(ArrowError::JsonError(format!(
-                "Truncated record whilst reading {}",
-                b.as_str()
-            )));
+        match self.stack.last() {
+            None => {}
+            Some(DecoderState::TopLevelList) => {}
+            Some(state) => {
+                return Err(ArrowError::JsonError(format!(
+                    "Truncated record whilst reading {}",
+                    state.as_str()
+                )));
+            }
         }
 
         if self.offsets.len() >= u32::MAX as usize {
@@ -607,7 +710,7 @@ impl TapeDecoder {
 
     /// Clears this [`TapeDecoder`] in preparation to read the next batch
     pub fn clear(&mut self) {
-        assert!(self.stack.is_empty());
+        assert!(!self.has_partial_row());
 
         self.cur_row = 0;
         self.bytes.clear();
@@ -715,7 +818,7 @@ fn char_from_surrogate_pair(low: u16, high: u16) -> Result<char, ArrowError> {
                 .ok_or_else(|| ArrowError::JsonError(format!("Invalid UTF-16 surrogate pair {n}")))
         }
         _ => Err(ArrowError::JsonError(format!(
-            "Invalid UTF-16 surrogate pair. High: {high:#02X}, Low: {low:#02X}"
+            "Invalid UTF-16 surrogate pair. High: {high:#04X}, Low: {low:#04X}"
         ))),
     }
 }
@@ -744,6 +847,16 @@ fn parse_hex(b: u8) -> Result<u8, ArrowError> {
 mod tests {
     use super::*;
 
+    /// Helper method to create a `TapeDecoder` with sensible defaults
+    fn tape_decoder() -> TapeDecoder {
+        TapeDecoder::new(TapeDecoderOptions {
+            batch_size: 16,
+            num_fields: 2,
+            flatten_top_level_arrays: false,
+            allow_non_finite_floats: false,
+        })
+    }
+
     #[test]
     fn test_sizes() {
         assert_eq!(std::mem::size_of::<DecoderState>(), 8);
@@ -767,7 +880,7 @@ mod tests {
 
         {"a": ["", "foo", ["bar", "c"]], "b": {"1": []}, "c": {"2": [1, 2, 3]} }
         "#;
-        let mut decoder = TapeDecoder::new(16, 2);
+        let mut decoder = tape_decoder();
         decoder.decode(a.as_bytes()).unwrap();
         assert!(!decoder.has_partial_row());
         assert_eq!(decoder.num_buffered_rows(), 7);
@@ -877,21 +990,21 @@ mod tests {
     #[test]
     fn test_invalid() {
         // Test invalid
-        let mut decoder = TapeDecoder::new(16, 2);
+        let mut decoder = tape_decoder();
         let err = decoder.decode(b"hello").unwrap_err().to_string();
         assert_eq!(
             err,
             "Json error: Encountered unexpected 'h' whilst parsing value"
         );
 
-        let mut decoder = TapeDecoder::new(16, 2);
+        let mut decoder = tape_decoder();
         let err = decoder.decode(b"{\"hello\": }").unwrap_err().to_string();
         assert_eq!(
             err,
             "Json error: Encountered unexpected '}' whilst parsing value"
         );
 
-        let mut decoder = TapeDecoder::new(16, 2);
+        let mut decoder = tape_decoder();
         let err = decoder
             .decode(b"{\"hello\": [ false, tru ]}")
             .unwrap_err()
@@ -901,7 +1014,7 @@ mod tests {
             "Json error: Encountered unexpected ' ' whilst parsing literal"
         );
 
-        let mut decoder = TapeDecoder::new(16, 2);
+        let mut decoder = tape_decoder();
         let err = decoder
             .decode(b"{\"hello\": \"\\ud8\"}")
             .unwrap_err()
@@ -912,7 +1025,7 @@ mod tests {
         );
 
         // Missing surrogate pair
-        let mut decoder = TapeDecoder::new(16, 2);
+        let mut decoder = tape_decoder();
         let err = decoder
             .decode(b"{\"hello\": \"\\ud83d\"}")
             .unwrap_err()
@@ -923,40 +1036,40 @@ mod tests {
         );
 
         // Test truncation
-        let mut decoder = TapeDecoder::new(16, 2);
+        let mut decoder = tape_decoder();
         decoder.decode(b"{\"he").unwrap();
         assert!(decoder.has_partial_row());
         assert_eq!(decoder.num_buffered_rows(), 1);
         let err = decoder.finish().unwrap_err().to_string();
         assert_eq!(err, "Json error: Truncated record whilst reading string");
 
-        let mut decoder = TapeDecoder::new(16, 2);
+        let mut decoder = tape_decoder();
         decoder.decode(b"{\"hello\" : ").unwrap();
         let err = decoder.finish().unwrap_err().to_string();
         assert_eq!(err, "Json error: Truncated record whilst reading value");
 
-        let mut decoder = TapeDecoder::new(16, 2);
+        let mut decoder = tape_decoder();
         decoder.decode(b"{\"hello\" : [").unwrap();
         let err = decoder.finish().unwrap_err().to_string();
         assert_eq!(err, "Json error: Truncated record whilst reading list");
 
-        let mut decoder = TapeDecoder::new(16, 2);
+        let mut decoder = tape_decoder();
         decoder.decode(b"{\"hello\" : tru").unwrap();
         let err = decoder.finish().unwrap_err().to_string();
         assert_eq!(err, "Json error: Truncated record whilst reading true");
 
-        let mut decoder = TapeDecoder::new(16, 2);
+        let mut decoder = tape_decoder();
         decoder.decode(b"{\"hello\" : nu").unwrap();
         let err = decoder.finish().unwrap_err().to_string();
         assert_eq!(err, "Json error: Truncated record whilst reading null");
 
         // Test invalid UTF-8
-        let mut decoder = TapeDecoder::new(16, 2);
+        let mut decoder = tape_decoder();
         decoder.decode(b"{\"hello\" : \"world\xFF\"}").unwrap();
         let err = decoder.finish().unwrap_err().to_string();
         assert_eq!(err, "Json error: Encountered non-UTF-8 data");
 
-        let mut decoder = TapeDecoder::new(16, 2);
+        let mut decoder = tape_decoder();
         decoder.decode(b"{\"\xe2\" : \"\x96\xa1\"}").unwrap();
         let err = decoder.finish().unwrap_err().to_string();
         assert_eq!(err, "Json error: Encountered truncated UTF-8 sequence");
@@ -964,12 +1077,196 @@ mod tests {
 
     #[test]
     fn test_invalid_surrogates() {
-        let mut decoder = TapeDecoder::new(16, 2);
+        let mut decoder = tape_decoder();
         let res = decoder.decode(b"{\"test\": \"\\ud800\\ud801\"}");
         assert!(res.is_err());
 
-        let mut decoder = TapeDecoder::new(16, 2);
+        let mut decoder = tape_decoder();
         let res = decoder.decode(b"{\"test\": \"\\udc00\\udc01\"}");
         assert!(res.is_err());
+    }
+
+    #[test]
+    fn test_flatten_top_level_arrays() {
+        let input = r#"
+        [
+            {"hello": "world", "foo": 2, "bar": 45},
+            {"a": true, "b": false, "c": null}
+        ]
+        [
+            {"a": "b", "object": {"nested": "hello", "foo": 23}},
+            {"a": ["", "foo", ["bar", "c"]]},
+            {"hello": "world", "foo": 2, "bar": 27}
+        ]"#;
+        const TOTAL_ROWS: usize = 5;
+
+        // Check that regular decoding returns two rows
+        let mut decoder = tape_decoder();
+        decoder.decode(input.as_bytes()).unwrap();
+        assert!(!decoder.has_partial_row());
+        assert_eq!(decoder.num_buffered_rows(), 2);
+
+        let expected = TestCase::new()
+            // {"hello": "world", "foo": 2, "bar": 45}
+            .start_object(6)
+            .string("hello")
+            .string("world")
+            .string("foo")
+            .number("2")
+            .string("bar")
+            .number("45")
+            .end_object(6)
+            // {"a": true, "b": false, "c": null}
+            .start_object(6)
+            .string("a")
+            .r#true()
+            .string("b")
+            .r#false()
+            .string("c")
+            .null()
+            .end_object(6)
+            // {"a": "b", "object": {"nested": "hello", "foo": 23}}
+            .start_object(9)
+            .string("a")
+            .string("b")
+            .string("object")
+            .start_object(4)
+            .string("nested")
+            .string("hello")
+            .string("foo")
+            .number("23")
+            .end_object(4)
+            .end_object(9)
+            // {"a": ["", "foo", ["bar", "c"]]}
+            .start_object(9)
+            .string("a")
+            .start_list(6)
+            .string("")
+            .string("foo")
+            .start_list(2)
+            .string("bar")
+            .string("c")
+            .end_list(2)
+            .end_list(6)
+            .end_object(9)
+            // {"hello": "world", "foo": 2, "bar": 27}
+            .start_object(6)
+            .string("hello")
+            .string("world")
+            .string("foo")
+            .number("2")
+            .string("bar")
+            .number("27")
+            .end_object(6);
+
+        // Check that decoding with `flatten_top_level_arrays` yields rows correctly,
+        // and respects the configured batch size
+        for batch_size in [1, 2, 3, 4, 8] {
+            let mut decoder = TapeDecoder::new(TapeDecoderOptions {
+                batch_size,
+                num_fields: 2,
+                flatten_top_level_arrays: true,
+                allow_non_finite_floats: false,
+            });
+            decoder.decode(input.as_bytes()).unwrap();
+            assert!(!decoder.has_partial_row());
+            assert_eq!(decoder.num_buffered_rows(), batch_size.min(TOTAL_ROWS));
+
+            let finished = decoder.finish().unwrap();
+            assert!(!decoder.has_partial_row());
+            assert_eq!(decoder.num_buffered_rows(), batch_size.min(TOTAL_ROWS)); // didn't call clear() yet
+            assert_eq!(
+                finished.elements,
+                &expected.elements[..finished.elements.len()]
+            );
+            assert_eq!(
+                finished.strings,
+                &expected.strings[..finished.strings.len()]
+            );
+            assert_eq!(
+                finished.string_offsets,
+                &expected.string_offsets[..finished.string_offsets.len()]
+            );
+
+            decoder.clear();
+            assert!(!decoder.has_partial_row());
+            assert_eq!(decoder.num_buffered_rows(), 0);
+        }
+    }
+
+    /// The expected elements, strings and string offsets for a test case
+    struct TestCase {
+        elements: Vec<TapeElement>,
+        strings: String,
+        string_offsets: Vec<usize>,
+    }
+
+    impl TestCase {
+        fn new() -> Self {
+            Self {
+                elements: vec![TapeElement::Null],
+                strings: String::new(),
+                string_offsets: vec![0],
+            }
+        }
+
+        fn start_object(mut self, len: usize) -> Self {
+            let end_idx = (self.elements.len() + len + 1) as u32;
+            self.elements.push(TapeElement::StartObject(end_idx));
+            self
+        }
+
+        fn end_object(mut self, len: usize) -> Self {
+            let start_idx = (self.elements.len() - len - 1) as u32;
+            self.elements.push(TapeElement::EndObject(start_idx));
+            self
+        }
+
+        fn start_list(mut self, len: usize) -> Self {
+            let end_idx = (self.elements.len() + len + 1) as u32;
+            self.elements.push(TapeElement::StartList(end_idx));
+            self
+        }
+
+        fn end_list(mut self, len: usize) -> Self {
+            let start_idx = (self.elements.len() - len - 1) as u32;
+            self.elements.push(TapeElement::EndList(start_idx));
+            self
+        }
+
+        fn string(mut self, raw: &str) -> Self {
+            let idx = (self.string_offsets.len() - 1) as u32;
+            let start = self.strings.len();
+            let end = start + raw.len();
+            self.elements.push(TapeElement::String(idx));
+            self.strings.push_str(raw);
+            self.string_offsets.push(end);
+            self
+        }
+
+        fn number(mut self, raw: &str) -> Self {
+            let idx = (self.string_offsets.len() - 1) as u32;
+            let start = self.strings.len();
+            let end = start + raw.len();
+            self.elements.push(TapeElement::Number(idx));
+            self.strings.push_str(raw);
+            self.string_offsets.push(end);
+            self
+        }
+
+        fn r#true(mut self) -> Self {
+            self.elements.push(TapeElement::True);
+            self
+        }
+
+        fn r#false(mut self) -> Self {
+            self.elements.push(TapeElement::False);
+            self
+        }
+
+        fn null(mut self) -> Self {
+            self.elements.push(TapeElement::Null);
+            self
+        }
     }
 }

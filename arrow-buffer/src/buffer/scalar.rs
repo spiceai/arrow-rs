@@ -1,19 +1,6 @@
-// Licensed to the Apache Software Foundation (ASF) under one
-// or more contributor license agreements.  See the NOTICE file
-// distributed with this work for additional information
-// regarding copyright ownership.  The ASF licenses this file
-// to you under the Apache License, Version 2.0 (the
-// "License"); you may not use this file except in compliance
-// with the License.  You may obtain a copy of the License at
-//
-//   http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing,
-// software distributed under the License is distributed on an
-// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
-// KIND, either express or implied.  See the License for the
-// specific language governing permissions and limitations
-// under the License.
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: See the NOTICE file distributed with this work for additional information regarding copyright ownership
+// SPDX-FileContributor: Licensed to the Apache Software Foundation (ASF) under one or more contributor license agreements
 
 use crate::alloc::Deallocation;
 use crate::buffer::Buffer;
@@ -112,6 +99,10 @@ impl<T: ArrowNativeType> ScalarBuffer<T> {
     }
 
     /// Returns a zero-copy slice of this buffer with length `len` and starting at `offset`
+    ///
+    /// # Panics
+    ///
+    /// Panics for the same reasons as [`Self::new`]
     pub fn slice(&self, offset: usize, len: usize) -> Self {
         Self::new(self.buffer.clone(), offset, len)
     }
@@ -161,7 +152,7 @@ impl<T: ArrowNativeType> Deref for ScalarBuffer<T> {
         // SAFETY: Verified alignment in From<Buffer>
         unsafe {
             std::slice::from_raw_parts(
-                self.buffer.as_ptr() as *const T,
+                self.buffer.as_ptr().cast::<T>(),
                 self.buffer.len() / std::mem::size_of::<T>(),
             )
         }
@@ -287,7 +278,7 @@ mod tests {
     #[test]
     fn test_basic() {
         let expected = [0_i32, 1, 2];
-        let buffer = Buffer::from_iter(expected.iter().cloned());
+        let buffer = Buffer::from_iter(expected.iter().copied());
         let typed = ScalarBuffer::<i32>::new(buffer.clone(), 0, 3);
         assert_eq!(*typed, expected);
 
@@ -311,7 +302,7 @@ mod tests {
     #[should_panic(expected = "Memory pointer is not aligned with the specified scalar type")]
     fn test_unaligned() {
         let expected = [0_i32, 1, 2];
-        let buffer = Buffer::from_iter(expected.iter().cloned());
+        let buffer = Buffer::from_iter(expected.iter().copied());
         let buffer = buffer.slice(1);
         ScalarBuffer::<i32>::new(buffer, 0, 2);
     }

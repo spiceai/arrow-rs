@@ -1,19 +1,6 @@
-// Licensed to the Apache Software Foundation (ASF) under one
-// or more contributor license agreements.  See the NOTICE file
-// distributed with this work for additional information
-// regarding copyright ownership.  The ASF licenses this file
-// to you under the Apache License, Version 2.0 (the
-// "License"); you may not use this file except in compliance
-// with the License.  You may obtain a copy of the License at
-//
-//   http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing,
-// software distributed under the License is distributed on an
-// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
-// KIND, either express or implied.  See the License for the
-// specific language governing permissions and limitations
-// under the License.
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: See the NOTICE file distributed with this work for additional information regarding copyright ownership
+// SPDX-FileContributor: Licensed to the Apache Software Foundation (ASF) under one or more contributor license agreements
 
 //! A native Rust implementation of [Apache Arrow Flight](https://arrow.apache.org/docs/format/Flight.html)
 //! for exchanging [Arrow](https://arrow.apache.org) data between processes.
@@ -36,6 +23,13 @@
 //!    `flight-sql` feature of this crate to be activated.
 //!
 //! [Flight SQL]: https://arrow.apache.org/docs/format/FlightSql.html
+//!
+//! # Platform Support
+//!
+//! Only little-endian platforms are officially supported and tested in CI.
+//! Big-endian platforms are not tested in CI and may not work correctly.
+//! Fixes for big-endian platforms are welcome and handled on a best-effort basis,
+//! but compatibility is not guaranteed.
 
 #![doc(
     html_logo_url = "https://arrow.apache.org/img/arrow-logo_chevrons_black-txt_white-bg.svg",
@@ -44,8 +38,6 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![allow(rustdoc::invalid_html_tags)]
 #![warn(missing_docs)]
-// The unused_crate_dependencies lint does not work well for crates defining additional examples/bin targets
-#![allow(unused_crate_dependencies)]
 
 use arrow_ipc::{convert, writer, writer::EncodedData, writer::IpcWriteOptions};
 use arrow_schema::{ArrowError, Schema};
@@ -59,9 +51,10 @@ use std::{fmt, ops::Deref};
 
 type ArrowResult<T> = std::result::Result<T, ArrowError>;
 
+// This code is generated so we don't want to fix any lint violations manually
+#[allow(clippy::allow_attributes)]
 #[allow(clippy::all)]
 mod r#gen {
-    // Since this file is auto-generated, we suppress all warnings
     #![allow(missing_docs)]
     include!("arrow.flight.protocol.rs");
 }
@@ -186,7 +179,7 @@ fn limited_fmt(f: &mut fmt::Formatter<'_>, value: &[u8], limit: usize) -> fmt::R
     if value.len() > limit {
         write!(f, "{:?}", &value[..limit])
     } else {
-        write!(f, "{:?}", &value)
+        write!(f, "{value:?}")
     }
 }
 
@@ -197,7 +190,7 @@ impl fmt::Display for FlightData {
         match &self.flight_descriptor {
             Some(d) => write!(f, "{d}")?,
             None => write!(f, "None")?,
-        };
+        }
         write!(f, ", header: ")?;
         limited_fmt(f, &self.data_header, 8)?;
         write!(f, ", metadata: ")?;
@@ -320,7 +313,7 @@ impl fmt::Display for CancelFlightInfoRequest {
         match &self.info {
             Some(value) => write!(f, "{value}")?,
             None => write!(f, "None")?,
-        };
+        }
         write!(f, " }}")
     }
 }
@@ -340,7 +333,7 @@ impl fmt::Display for RenewFlightEndpointRequest {
         match &self.endpoint {
             Some(value) => write!(f, "{value}")?,
             None => write!(f, "None")?,
-        };
+        }
         write!(f, " }}")
     }
 }
@@ -843,7 +836,7 @@ mod tests {
 
     #[test]
     fn it_creates_flight_descriptor_command() {
-        let expected_cmd = "my_command".as_bytes();
+        let expected_cmd = b"my_command";
         let fd = FlightDescriptor::new_cmd(expected_cmd.to_vec());
         assert_eq!(fd.r#type(), DescriptorType::Cmd);
         assert_eq!(fd.cmd, expected_cmd.to_vec());

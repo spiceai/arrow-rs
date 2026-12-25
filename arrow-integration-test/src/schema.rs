@@ -1,19 +1,6 @@
-// Licensed to the Apache Software Foundation (ASF) under one
-// or more contributor license agreements.  See the NOTICE file
-// distributed with this work for additional information
-// regarding copyright ownership.  The ASF licenses this file
-// to you under the Apache License, Version 2.0 (the
-// "License"); you may not use this file except in compliance
-// with the License.  You may obtain a copy of the License at
-//
-//   http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing,
-// software distributed under the License is distributed on an
-// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
-// KIND, either express or implied.  See the License for the
-// specific language governing permissions and limitations
-// under the License.
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: See the NOTICE file distributed with this work for additional information regarding copyright ownership
+// SPDX-FileContributor: Licensed to the Apache Software Foundation (ASF) under one or more contributor license agreements
 
 use crate::{field_from_json, field_to_json};
 use arrow::datatypes::{Fields, Schema};
@@ -22,9 +9,14 @@ use std::collections::HashMap;
 
 /// Generate a JSON representation of the `Schema`.
 pub fn schema_to_json(schema: &Schema) -> serde_json::Value {
+    let metadata: serde_json::Map<String, serde_json::Value> = schema
+        .metadata()
+        .iter()
+        .map(|(k, v)| (k.clone(), serde_json::Value::String(v.clone())))
+        .collect();
     serde_json::json!({
         "fields": schema.fields().iter().map(|f| field_to_json(f.as_ref())).collect::<Vec<_>>(),
-        "metadata": serde_json::to_value(schema.metadata()).unwrap()
+        "metadata": metadata
     })
 }
 
@@ -78,7 +70,7 @@ fn from_metadata(json: &serde_json::Value) -> Result<HashMap<String, String>> {
             .iter()
             .map(|(k, v)| {
                 if let Value::String(v) = v {
-                    Ok((k.to_string(), v.to_string()))
+                    Ok((k.clone(), v.clone()))
                 } else {
                     Err(ArrowError::ParseError(
                         "metadata `value` field must be a string".to_string(),
@@ -108,10 +100,7 @@ mod tests {
     #[test]
     fn schema_json() {
         // Add some custom metadata
-        let metadata: HashMap<String, String> = [("Key".to_string(), "Value".to_string())]
-            .iter()
-            .cloned()
-            .collect();
+        let metadata = HashMap::from([("Key".to_string(), "Value".to_string())]);
 
         let schema = Schema::new_with_metadata(
             vec![
@@ -189,7 +178,7 @@ mod tests {
                 Field::new("c30", DataType::Duration(TimeUnit::Millisecond), false),
                 Field::new("c31", DataType::Duration(TimeUnit::Microsecond), false),
                 Field::new("c32", DataType::Duration(TimeUnit::Nanosecond), false),
-                #[allow(deprecated)]
+                #[expect(deprecated)]
                 Field::new_dict(
                     "c33",
                     DataType::Dictionary(Box::new(DataType::Int32), Box::new(DataType::Utf8)),
@@ -725,5 +714,46 @@ mod tests {
         let value: Value = serde_json::from_str(json).unwrap();
         let schema = schema_from_json(&value).unwrap();
         assert!(schema.metadata.is_empty());
+    }
+
+    #[test]
+    fn field_metadata_json() {
+        let schema = Schema::new(vec![
+            Field::new("field", DataType::Utf8, false)
+                .with_metadata(HashMap::from([("key".to_string(), "value".to_string())])),
+        ]);
+
+        let json = schema_to_json(&schema);
+
+        assert_eq!(
+            json["fields"][0]["metadata"],
+            serde_json::json!({"key": "value"})
+        );
+        assert_eq!(schema_from_json(&json).unwrap(), schema);
+    }
+
+    #[test]
+    fn dictionary_field_metadata_json() {
+        #[expect(deprecated)]
+        let field = Field::new_dict(
+            "dictionary",
+            DataType::Dictionary(Box::new(DataType::Int32), Box::new(DataType::Utf8)),
+            true,
+            42,
+            false,
+        )
+        .with_metadata(HashMap::from([(
+            "dictionary_key".to_string(),
+            "dictionary_value".to_string(),
+        )]));
+        let schema = Schema::new(vec![field]);
+
+        let json = schema_to_json(&schema);
+
+        assert_eq!(
+            json["fields"][0]["metadata"],
+            serde_json::json!({"dictionary_key": "dictionary_value"})
+        );
+        assert_eq!(schema_from_json(&json).unwrap(), schema);
     }
 }

@@ -1,19 +1,6 @@
-// Licensed to the Apache Software Foundation (ASF) under one
-// or more contributor license agreements.  See the NOTICE file
-// distributed with this work for additional information
-// regarding copyright ownership.  The ASF licenses this file
-// to you under the Apache License, Version 2.0 (the
-// "License"); you may not use this file except in compliance
-// with the License.  You may obtain a copy of the License at
-//
-//   http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing,
-// software distributed under the License is distributed on an
-// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
-// KIND, either express or implied.  See the License for the
-// specific language governing permissions and limitations
-// under the License.
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: See the NOTICE file distributed with this work for additional information regarding copyright ownership
+// SPDX-FileContributor: Licensed to the Apache Software Foundation (ASF) under one or more contributor license agreements
 
 //! Opaque
 //!
@@ -94,7 +81,7 @@ enum MetadataField {
 
 struct MetadataFieldVisitor;
 
-impl<'de> Visitor<'de> for MetadataFieldVisitor {
+impl Visitor<'_> for MetadataFieldVisitor {
     type Value = MetadataField;
 
     fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
@@ -291,25 +278,18 @@ mod tests {
     #[test]
     #[should_panic(expected = "Extension type name missing")]
     fn missing_name() {
-        let field = Field::new("", DataType::Null, false).with_metadata(
-            [(
-                EXTENSION_TYPE_METADATA_KEY.to_owned(),
-                r#"{ "type_name": "type", "vendor_name": "vendor" }"#.to_owned(),
-            )]
-            .into_iter()
-            .collect(),
-        );
+        let field = Field::new("", DataType::Null, false).with_metadata([(
+            EXTENSION_TYPE_METADATA_KEY,
+            r#"{ "type_name": "type", "vendor_name": "vendor" }"#,
+        )]);
         field.extension_type::<Opaque>();
     }
 
     #[test]
     #[should_panic(expected = "Opaque extension types requires metadata")]
     fn missing_metadata() {
-        let field = Field::new("", DataType::Null, false).with_metadata(
-            [(EXTENSION_TYPE_NAME_KEY.to_owned(), Opaque::NAME.to_owned())]
-                .into_iter()
-                .collect(),
-        );
+        let field = Field::new("", DataType::Null, false)
+            .with_metadata([(EXTENSION_TYPE_NAME_KEY, Opaque::NAME)]);
         field.extension_type::<Opaque>();
     }
 
@@ -318,17 +298,13 @@ mod tests {
         expected = "Opaque metadata deserialization failed: missing field `vendor_name`"
     )]
     fn invalid_metadata() {
-        let field = Field::new("", DataType::Null, false).with_metadata(
-            [
-                (EXTENSION_TYPE_NAME_KEY.to_owned(), Opaque::NAME.to_owned()),
-                (
-                    EXTENSION_TYPE_METADATA_KEY.to_owned(),
-                    r#"{ "type_name": "no-vendor" }"#.to_owned(),
-                ),
-            ]
-            .into_iter()
-            .collect(),
-        );
+        let field = Field::new("", DataType::Null, false).with_metadata([
+            (EXTENSION_TYPE_NAME_KEY, Opaque::NAME),
+            (
+                EXTENSION_TYPE_METADATA_KEY,
+                r#"{ "type_name": "no-vendor" }"#,
+            ),
+        ]);
         field.extension_type::<Opaque>();
     }
 }

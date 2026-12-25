@@ -1,19 +1,6 @@
-// Licensed to the Apache Software Foundation (ASF) under one
-// or more contributor license agreements.  See the NOTICE file
-// distributed with this work for additional information
-// regarding copyright ownership.  The ASF licenses this file
-// to you under the Apache License, Version 2.0 (the
-// "License"); you may not use this file except in compliance
-// with the License.  You may obtain a copy of the License at
-//
-//   http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing,
-// software distributed under the License is distributed on an
-// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
-// KIND, either express or implied.  See the License for the
-// specific language governing permissions and limitations
-// under the License.
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: See the NOTICE file distributed with this work for additional information regarding copyright ownership
+// SPDX-FileContributor: Licensed to the Apache Software Foundation (ASF) under one or more contributor license agreements
 
 use syn::ext::IdentExt;
 
@@ -193,7 +180,7 @@ impl Field {
                             },
                             _ => unimplemented!("Unsupported definition encountered"),
                         },
-                        _ => unimplemented!("Unsupported definition encountered"),
+                        Type::Option(_) => unimplemented!("Unsupported definition encountered"),
                     }
                 }
             },
@@ -484,8 +471,7 @@ impl Field {
     }
 }
 
-#[allow(clippy::enum_variant_names)]
-#[allow(clippy::large_enum_variant)]
+#[expect(clippy::enum_variant_names)]
 #[derive(Debug, PartialEq)]
 enum Type {
     Array(Box<Type>, syn::Expr),
@@ -619,17 +605,17 @@ impl Type {
 
         match leaf_type {
             Type::Array(first_type, _length) => {
-                if let Type::TypePath(_) = **first_type {
-                    if last_part == "u8" {
-                        return PhysicalType::FixedLenByteArray;
-                    }
+                if let Type::TypePath(_) = **first_type
+                    && last_part == "u8"
+                {
+                    return PhysicalType::FixedLenByteArray;
                 }
             }
             Type::Vec(first_type) | Type::Slice(first_type) => {
-                if let Type::TypePath(_) = **first_type {
-                    if last_part == "u8" {
-                        return PhysicalType::ByteArray;
-                    }
+                if let Type::TypePath(_) = **first_type
+                    && last_part == "u8"
+                {
+                    return PhysicalType::ByteArray;
                 }
             }
             _ => (),
@@ -660,12 +646,11 @@ impl Type {
         let leaf_type = self.leaf_type_recursive();
 
         // `[u8; N]` => Some(N)
-        if let Type::Array(first_type, length) = leaf_type {
-            if let Type::TypePath(_) = **first_type {
-                if last_part == "u8" {
-                    return Some(length.clone());
-                }
-            }
+        if let Type::Array(first_type, length) = leaf_type
+            && let Type::TypePath(_) = **first_type
+            && last_part == "u8"
+        {
+            return Some(length.clone());
         }
 
         match last_part.trim() {
@@ -681,17 +666,17 @@ impl Type {
 
         match leaf_type {
             Type::Array(first_type, _length) => {
-                if let Type::TypePath(_) = **first_type {
-                    if last_part == "u8" {
-                        return quote! { None };
-                    }
+                if let Type::TypePath(_) = **first_type
+                    && last_part == "u8"
+                {
+                    return quote! { None };
                 }
             }
             Type::Vec(first_type) | Type::Slice(first_type) => {
-                if let Type::TypePath(_) = **first_type {
-                    if last_part == "u8" {
-                        return quote! { None };
-                    }
+                if let Type::TypePath(_) = **first_type
+                    && last_part == "u8"
+                {
+                    return quote! { None };
                 }
             }
             _ => (),
@@ -814,9 +799,8 @@ mod test {
     fn extract_fields(input: proc_macro2::TokenStream) -> Vec<syn::Field> {
         let input: DeriveInput = syn::parse2(input).unwrap();
 
-        let fields = match input.data {
-            Data::Struct(DataStruct { fields, .. }) => fields,
-            _ => panic!("Input must be a struct"),
+        let Data::Struct(DataStruct { fields, .. }) = input.data else {
+            panic!("Input must be a struct")
         };
 
         fields.iter().map(|field| field.to_owned()).collect()

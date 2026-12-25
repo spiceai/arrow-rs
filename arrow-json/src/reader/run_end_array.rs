@@ -1,19 +1,6 @@
-// Licensed to the Apache Software Foundation (ASF) under one
-// or more contributor license agreements.  See the NOTICE file
-// distributed with this work for additional information
-// regarding copyright ownership.  The ASF licenses this file
-// to you under the Apache License, Version 2.0 (the
-// "License"); you may not use this file except in compliance
-// with the License.  You may obtain a copy of the License at
-//
-//   http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing,
-// software distributed under the License is distributed on an
-// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
-// KIND, either express or implied.  See the License for the
-// specific language governing permissions and limitations
-// under the License.
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: See the NOTICE file distributed with this work for additional information regarding copyright ownership
+// SPDX-FileContributor: Licensed to the Apache Software Foundation (ASF) under one or more contributor license agreements
 
 use std::marker::PhantomData;
 use std::ops::Range;
@@ -33,6 +20,7 @@ use crate::reader::{ArrayDecoder, DecoderContext};
 pub struct RunEndEncodedArrayDecoder<R> {
     data_type: DataType,
     decoder: Box<dyn ArrayDecoder>,
+    values_nullable: bool,
     phantom: PhantomData<R>,
 }
 
@@ -42,18 +30,16 @@ impl<R: RunEndIndexType> RunEndEncodedArrayDecoder<R> {
         data_type: &DataType,
         is_nullable: bool,
     ) -> Result<Self, ArrowError> {
-        let values_field = match data_type {
-            DataType::RunEndEncoded(_, v) => v,
-            _ => unreachable!(),
+        let DataType::RunEndEncoded(_, values_field) = data_type else {
+            unreachable!()
         };
-        let decoder = ctx.make_decoder(
-            values_field.data_type(),
-            values_field.is_nullable() || is_nullable,
-        )?;
+        let values_nullable = values_field.is_nullable() && is_nullable;
+        let decoder = ctx.make_decoder(values_field, values_nullable)?;
 
         Ok(Self {
             data_type: data_type.clone(),
             decoder,
+            values_nullable,
             phantom: Default::default(),
         })
     }
@@ -67,6 +53,11 @@ impl<R: RunEndIndexType + Send> ArrayDecoder for RunEndEncodedArrayDecoder<R> {
         }
 
         let flat_array = self.decoder.decode(tape, pos)?;
+        if !self.values_nullable && flat_array.logical_null_count() != 0 {
+            return Err(ArrowError::JsonError(
+                "Encountered nulls in non-nullable values of RunEndEncoded".to_string(),
+            ));
+        }
 
         let partitions = partition(from_ref(&flat_array))?;
         let size = partitions.len();

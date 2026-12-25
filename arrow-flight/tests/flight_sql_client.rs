@@ -1,19 +1,6 @@
-// Licensed to the Apache Software Foundation (ASF) under one
-// or more contributor license agreements.  See the NOTICE file
-// distributed with this work for additional information
-// regarding copyright ownership.  The ASF licenses this file
-// to you under the Apache License, Version 2.0 (the
-// "License"); you may not use this file except in compliance
-// with the License.  You may obtain a copy of the License at
-//
-//   http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing,
-// software distributed under the License is distributed on an
-// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
-// KIND, either express or implied.  See the License for the
-// specific language governing permissions and limitations
-// under the License.
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: See the NOTICE file distributed with this work for additional information regarding copyright ownership
+// SPDX-FileContributor: Licensed to the Apache Software Foundation (ASF) under one or more contributor license agreements
 
 mod common;
 
@@ -29,13 +16,13 @@ use arrow_flight::sql::client::FlightSqlServiceClient;
 use arrow_flight::sql::server::{FlightSqlService, PeekableFlightDataStream};
 use arrow_flight::sql::{
     ActionBeginTransactionRequest, ActionBeginTransactionResult, ActionEndTransactionRequest,
-    CommandStatementIngest, EndTransaction, FallibleRequestStream, ProstMessageExt, SqlInfo,
+    CommandStatementIngest, EndTransaction, FallibleRequestStream, ProstMessageExt,
     TableDefinitionOptions, TableExistsOption, TableNotExistOption,
 };
 use arrow_flight::{Action, FlightData, FlightDescriptor};
 use futures::{StreamExt, TryStreamExt};
 use prost::Message;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use tokio::sync::Mutex;
 use tonic::{IntoStreamingRequest, Request, Status};
@@ -223,7 +210,7 @@ fn make_ingest_command() -> CommandStatementIngest {
 
 #[derive(Clone)]
 pub struct FlightSqlServiceImpl {
-    transactions: Arc<Mutex<HashMap<String, ()>>>,
+    transactions: Arc<Mutex<HashSet<String>>>,
     ingested_batches: Arc<Mutex<Vec<RecordBatch>>>,
     /// The metadata of the last `DoGet` request the fallback handler served.
     do_get_metadata: Arc<Mutex<Option<tonic::metadata::MetadataMap>>>,
@@ -232,7 +219,7 @@ pub struct FlightSqlServiceImpl {
 impl FlightSqlServiceImpl {
     pub fn new() -> Self {
         Self {
-            transactions: Arc::new(Mutex::new(HashMap::new())),
+            transactions: Arc::new(Mutex::new(HashSet::new())),
             ingested_batches: Arc::new(Mutex::new(Vec::new())),
             do_get_metadata: Arc::new(Mutex::new(None)),
         }
@@ -281,7 +268,7 @@ impl FlightSqlService for FlightSqlServiceImpl {
         self.transactions
             .lock()
             .await
-            .insert(transaction_id.clone(), ());
+            .insert(transaction_id.clone());
         Ok(ActionBeginTransactionResult {
             transaction_id: transaction_id.as_bytes().to_vec().into(),
         })
@@ -294,19 +281,11 @@ impl FlightSqlService for FlightSqlServiceImpl {
     ) -> Result<(), Status> {
         let transaction_id = String::from_utf8(query.transaction_id.to_vec())
             .map_err(|_| Status::invalid_argument("Invalid transaction id"))?;
-        if self
-            .transactions
-            .lock()
-            .await
-            .remove(&transaction_id)
-            .is_none()
-        {
+        if !self.transactions.lock().await.remove(&transaction_id) {
             return Err(Status::invalid_argument("Transaction id not found"));
         }
         Ok(())
     }
-
-    async fn register_sql_info(&self, _id: i32, _result: &SqlInfo) {}
 
     async fn do_put_statement_ingest(
         &self,

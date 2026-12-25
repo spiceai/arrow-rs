@@ -1,19 +1,6 @@
-// Licensed to the Apache Software Foundation (ASF) under one
-// or more contributor license agreements.  See the NOTICE file
-// distributed with this work for additional information
-// regarding copyright ownership.  The ASF licenses this file
-// to you under the Apache License, Version 2.0 (the
-// "License"); you may not use this file except in compliance
-// with the License.  You may obtain a copy of the License at
-//
-//   http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing,
-// software distributed under the License is distributed on an
-// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
-// KIND, either express or implied.  See the License for the
-// specific language governing permissions and limitations
-// under the License.
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: See the NOTICE file distributed with this work for additional information regarding copyright ownership
+// SPDX-FileContributor: Licensed to the Apache Software Foundation (ASF) under one or more contributor license agreements
 
 //! Binary file to converts csv to Parquet file
 //!
@@ -41,7 +28,7 @@
 //! # Options
 //!
 //! ```text
-#![doc = include_str!("./parquet-fromcsv-help.txt")] // Update for this file : Run test test_command_help
+#![cfg_attr(doc, doc = include_str!("./parquet-fromcsv-help.txt"))] // Update for this file : Run test test_command_help
 //! ```
 //!
 //! ## Parquet file options
@@ -350,7 +337,7 @@ fn convert_csv_to_parquet(args: &Args) -> Result<(), ParquetFromCsvError> {
     let parquet_file = File::create(&args.output_file).map_err(|e| {
         ParquetFromCsvError::with_context(
             e,
-            &format!("Failed to create output file {:#?}", &args.output_file),
+            &format!("Failed to create output file {:#?}", args.output_file),
         )
     })?;
 
@@ -366,7 +353,7 @@ fn convert_csv_to_parquet(args: &Args) -> Result<(), ParquetFromCsvError> {
     let input_file = File::open(&args.input_file).map_err(|e| {
         ParquetFromCsvError::with_context(
             e,
-            &format!("Failed to open input file {:#?}", &args.input_file),
+            &format!("Failed to open input file {:#?}", args.input_file),
         )
     })?;
 
@@ -434,10 +421,7 @@ mod tests {
     fn test_command_help() {
         let mut cmd = Args::command();
         let dir = std::env::var("CARGO_MANIFEST_DIR").unwrap();
-        let mut path_buf = PathBuf::from(dir);
-        path_buf.push("src");
-        path_buf.push("bin");
-        path_buf.push("parquet-fromcsv-help.txt");
+        let path_buf = PathBuf::from(dir).join("src/bin/parquet-fromcsv-help.txt");
         let expected = std::fs::read_to_string(path_buf).unwrap();
         let mut buffer_vec = Vec::new();
         let mut buffer = std::io::Cursor::new(&mut buffer_vec);
@@ -522,7 +506,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic]
+    #[should_panic(expected = "CommandLineParseError")]
     fn test_parse_arg_format_error() {
         parse_args(vec!["--input-format", "excel"]).unwrap();
     }

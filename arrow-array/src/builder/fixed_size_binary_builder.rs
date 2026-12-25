@@ -1,19 +1,6 @@
-// Licensed to the Apache Software Foundation (ASF) under one
-// or more contributor license agreements.  See the NOTICE file
-// distributed with this work for additional information
-// regarding copyright ownership.  The ASF licenses this file
-// to you under the Apache License, Version 2.0 (the
-// "License"); you may not use this file except in compliance
-// with the License.  You may obtain a copy of the License at
-//
-//   http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing,
-// software distributed under the License is distributed on an
-// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
-// KIND, either express or implied.  See the License for the
-// specific language governing permissions and limitations
-// under the License.
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: See the NOTICE file distributed with this work for additional information regarding copyright ownership
+// SPDX-FileContributor: Licensed to the Apache Software Foundation (ASF) under one or more contributor license agreements
 
 use crate::array::Array;
 use crate::builder::ArrayBuilder;
@@ -56,6 +43,10 @@ impl FixedSizeBinaryBuilder {
 
     /// Creates a new [`FixedSizeBinaryBuilder`], `capacity` is the number of byte slices
     /// that can be appended without reallocating
+    ///
+    /// # Panics
+    ///
+    /// Panics if `byte_width < 0`
     pub fn with_capacity(capacity: usize, byte_width: i32) -> Self {
         assert!(
             byte_width >= 0,
@@ -131,6 +122,7 @@ impl FixedSizeBinaryBuilder {
             .add_buffer(std::mem::take(&mut self.values_builder).into())
             .nulls(self.null_buffer_builder.finish())
             .len(array_length);
+        // SAFETY: value_length >= 0, values.len() == len * value_length, and nulls.len() == len — all guaranteed by the builder
         let array_data = unsafe { array_data_builder.build_unchecked() };
         FixedSizeBinaryArray::from(array_data)
     }
@@ -143,6 +135,7 @@ impl FixedSizeBinaryBuilder {
             .add_buffer(values_buffer)
             .nulls(self.null_buffer_builder.finish_cloned())
             .len(array_length);
+        // SAFETY: value_length >= 0, values.len() == len * value_length, and nulls.len() == len — all guaranteed by the builder
         let array_data = unsafe { array_data_builder.build_unchecked() };
         FixedSizeBinaryArray::from(array_data)
     }
@@ -150,6 +143,10 @@ impl FixedSizeBinaryBuilder {
     /// Returns the current null buffer as a slice
     pub fn validity_slice(&self) -> Option<&[u8]> {
         self.null_buffer_builder.as_slice()
+    }
+    ///  Returns the total memory capacity in bytes currently
+    pub fn capacity(&self) -> usize {
+        self.values_builder.capacity() + self.null_buffer_builder.allocated_size() + 4 // i32 
     }
 }
 
@@ -201,7 +198,7 @@ mod tests {
         builder.append_value(b"arrow").unwrap();
         builder.append_nulls(2);
         builder.append_value(b"world").unwrap();
-        let array: FixedSizeBinaryArray = builder.finish();
+        let array = builder.finish();
 
         assert_eq!(&DataType::FixedSizeBinary(5), array.data_type());
         assert_eq!(6, array.len());
@@ -221,7 +218,7 @@ mod tests {
         builder.append_value(b"hello").unwrap();
         builder.append_null();
         builder.append_value(b"arrow").unwrap();
-        let mut array: FixedSizeBinaryArray = builder.finish_cloned();
+        let mut array = builder.finish_cloned();
 
         assert_eq!(&DataType::FixedSizeBinary(5), array.data_type());
         assert_eq!(3, array.len());
@@ -252,7 +249,7 @@ mod tests {
         builder.append_value(b"").unwrap();
         assert!(!builder.is_empty());
 
-        let array: FixedSizeBinaryArray = builder.finish();
+        let array = builder.finish();
         assert_eq!(&DataType::FixedSizeBinary(0), array.data_type());
         assert_eq!(3, array.len());
         assert_eq!(1, array.null_count());

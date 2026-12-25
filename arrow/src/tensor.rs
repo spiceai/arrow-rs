@@ -1,19 +1,6 @@
-// Licensed to the Apache Software Foundation (ASF) under one
-// or more contributor license agreements.  See the NOTICE file
-// distributed with this work for additional information
-// regarding copyright ownership.  The ASF licenses this file
-// to you under the Apache License, Version 2.0 (the
-// "License"); you may not use this file except in compliance
-// with the License.  You may obtain a copy of the License at
-//
-//   http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing,
-// software distributed under the License is distributed on an
-// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
-// KIND, either express or implied.  See the License for the
-// specific language governing permissions and limitations
-// under the License.
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: See the NOTICE file distributed with this work for additional information regarding copyright ownership
+// SPDX-FileContributor: Licensed to the Apache Software Foundation (ASF) under one or more contributor license agreements
 
 //! Arrow Tensor Type, defined in
 //! [`format/Tensor.fbs`](https://github.com/apache/arrow/blob/master/format/Tensor.fbs).
@@ -177,20 +164,20 @@ impl<'a, T: ArrowPrimitiveType> Tensor<'a, T> {
             }
 
             Some(ref s) => {
-                if let Some(ref st) = strides {
-                    if st.len() != s.len() {
-                        return Err(ArrowError::InvalidArgumentError(
-                            "shape and stride dimensions differ".to_string(),
-                        ));
-                    }
+                if let Some(ref st) = strides
+                    && st.len() != s.len()
+                {
+                    return Err(ArrowError::InvalidArgumentError(
+                        "shape and stride dimensions differ".to_string(),
+                    ));
                 }
 
-                if let Some(ref n) = names {
-                    if n.len() != s.len() {
-                        return Err(ArrowError::InvalidArgumentError(
-                            "number of dimensions and number of dimension names differ".to_string(),
-                        ));
-                    }
+                if let Some(ref n) = names
+                    && n.len() != s.len()
+                {
+                    return Err(ArrowError::InvalidArgumentError(
+                        "number of dimensions and number of dimension names differ".to_string(),
+                    ));
                 }
 
                 let total_elements: usize = s.iter().product();
@@ -200,7 +187,7 @@ impl<'a, T: ArrowPrimitiveType> Tensor<'a, T> {
                     ));
                 }
             }
-        };
+        }
 
         // Checking that the tensor strides used for construction are correct
         // otherwise a row major stride is calculated and used as value for the tensor
