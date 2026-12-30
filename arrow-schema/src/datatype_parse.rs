@@ -1079,6 +1079,9 @@ impl Display for Token {
 #[cfg(test)]
 mod test {
     use super::*;
+    use DataType::*;
+    use IntervalUnit::*;
+    use TimeUnit::*;
 
     #[test]
     fn test_escaped_strings_round_trip() {
@@ -1479,9 +1482,6 @@ mod test {
     /// Ensure that old style types can still be parsed
     #[test]
     fn test_parse_data_type_backwards_compatibility() {
-        use DataType::*;
-        use IntervalUnit::*;
-        use TimeUnit::*;
         // List below created with:
         for t in list_datatypes() {
             println!(r#"("{t}", {t:?}),"#);

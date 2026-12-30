@@ -6,7 +6,7 @@
 
 # Spice patches on spiceai/arrow-rs
 
-State of the `spiceai-60` line: upstream Arrow `60.2.0` plus the patches below.
+State of the `spiceai-60` line: upstream Arrow `60.3.0` (merge `414ee6bc3`) plus the patches below.
 Previous line: `spiceai-59.3.2` at `4118f7013`.
 
 ## Present
@@ -20,10 +20,10 @@ Previous line: `spiceai-59.3.2` at `4118f7013`.
 | Thrift list reservation capped at 1024; Spice error text for an impossible count | `045a425f7` (#32) | `test_list_capacity_bounds_declared_size` |
 | Footer schema nesting depth limited to 100 | `2124b9e85` (#33) | `test_parquet_schema_from_array_rejects_depth_past_max` |
 | Type-string nesting depth limited to 64 | `36fc2c9a9` (#34) | `parse_nested_type_past_max_depth` |
-| Dictionary page value count bounded by its size; dictionary grows as decoded | `ca5de5e07` (#39) | `test_decode_page_bounds_*`, `test_dict_decoder_set_dict_grows_with_decoded_values` |
-| JSON reader refuses a fractional number for an integer column instead of truncating it (temporal columns still truncate) | forward-port of `4118f7013` on `spiceai-59.3.2` (#40) | `test_integer_column_rejects_fractional_number`, `exact_integer_accepts_only_integers` |
+| Dictionary count bounded by page size, or at most one entry for zero-width fixed binary. The dictionary grows as values are decoded. | `ca5de5e07` (#39), zero-width support for [apache/arrow-rs#12683](https://github.com/apache/arrow-rs/pull/12683) | `test_decode_page_bounds_*`, `test_dict_decoder_set_dict_grows_with_decoded_values`, `test_decode_page_bounds_zero_width_dictionary_to_one_value`, `test_fixed_size_binary_zero_length` |
+| JSON reader refuses a fractional number for an integer column instead of truncating it (temporal columns still truncate) | `d978333f3`, forward-port of `4118f7013` on `spiceai-59.3.2` (#40) | `test_integer_column_rejects_fractional_number`, `exact_integer_accepts_only_integers` |
 
-Upstream 60.2.0 rejects a Thrift list longer than the remaining input
+Upstream 60.3.0 rejects a Thrift list longer than the remaining input
 ([apache/arrow-rs#10979](https://github.com/apache/arrow-rs/pull/10979)) but still reserves the
 full declared count, and does not cap inputs of unknown length, so #32 stays.
 

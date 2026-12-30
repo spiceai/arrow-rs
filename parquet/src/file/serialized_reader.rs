@@ -430,9 +430,10 @@ fn verify_dictionary_page_num_values(
         // Each value has a 4-byte length prefix.
         Type::BYTE_ARRAY => buffer_len / 4,
         Type::FIXED_LEN_BYTE_ARRAY => match usize::try_from(type_length) {
-            Ok(width) if width > 0 => buffer_len / width,
-            // Zero-width values take no bytes, so no body bounds their count.
-            _ => 0,
+            // A zero-width column has only one distinct value, the empty byte string.
+            Ok(0) => 1,
+            Ok(width) => buffer_len / width,
+            Err(_) => 0,
         },
     };
     if num_values as usize > max_values {
@@ -950,10 +951,10 @@ impl SerializedPageReaderContext {
                 }
             }
             Some(page_crypto_context) => {
-                let data_decryptor = page_crypto_context.data_decryptor();
+                let metadata_decryptor = page_crypto_context.metadata_decryptor();
                 let aad = page_crypto_context.create_page_header_aad()?;
 
-                let buf = read_and_decrypt(data_decryptor, input, aad.as_ref()).map_err(|_| {
+                let buf = read_and_decrypt(metadata_decryptor, input, aad.as_ref()).map_err(|_| {
                     ParquetError::General(format!(
                         "Error decrypting page header for column {}, decryption key may be wrong",
                         page_crypto_context.column_ordinal
@@ -1566,7 +1567,7 @@ mod tests {
     }
 
     #[test]
-    fn test_decode_page_refuses_a_zero_width_dictionary_with_values() {
+    fn test_decode_page_bounds_zero_width_dictionary_to_one_value() {
         let decode = |num_values| {
             decode_page(
                 plain_dictionary_page_header(num_values, 0),
@@ -1580,11 +1581,16 @@ mod tests {
             decode(0).unwrap(),
             Page::DictionaryPage { num_values: 0, .. }
         ));
+        assert!(matches!(
+            decode(1).unwrap(),
+            Page::DictionaryPage { num_values: 1, .. }
+        ));
         assert_eq!(
-            decode(1).unwrap_err().to_string(),
-            "Parquet error: Dictionary page declares 1 values but its 0 bytes can hold at most 0 \
+            decode(2).unwrap_err().to_string(),
+            "Parquet error: Dictionary page declares 2 values but its 0 bytes can hold at most 1 \
              FIXED_LEN_BYTE_ARRAY values"
         );
+        assert_dictionary_page_refused(&[], 1, Type::FIXED_LEN_BYTE_ARRAY);
     }
 
     // A ZSTD data page of `uncompressed_len` zero bytes, whose compressed body is a few KiB.
