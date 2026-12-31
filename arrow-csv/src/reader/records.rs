@@ -103,7 +103,14 @@ impl RecordDecoder {
                 "CSV decoder capacity overflow".to_string(),
             ));
         }
-        self.offsets.resize(offsets_capacity, 0);
+
+        // A field ends at a byte of `input`, or at the end of the file. The extra element keeps
+        // the reader from reporting a full buffer once it has consumed all of `input`.
+        let offsets_needed = offsets_capacity.min(self.offsets_len + input.len() + 2);
+        if self.offsets.len() < offsets_needed {
+            self.offsets.resize(offsets_needed, 0);
+        }
+        let mut offsets_end = offsets_needed;
 
         // The current offset into `input`
         let mut input_offset = 0;
@@ -118,22 +125,27 @@ impl RecordDecoder {
                 .checked_mul(self.num_columns)
                 .and_then(|capacity| capacity.checked_mul(AVERAGE_FIELD_SIZE))
                 .ok_or_else(|| ArrowError::CsvError("CSV decoder capacity overflow".to_string()))?;
-            let estimated_data = capacity.max(MIN_CAPACITY);
+            // The reader writes at most one byte for each byte it consumes
+            let estimated_data = capacity
+                .min(input.len() - input_offset + 1)
+                .max(MIN_CAPACITY);
             let data_capacity = self
                 .data_len
                 .checked_add(estimated_data)
                 .ok_or_else(|| ArrowError::CsvError("CSV decoder capacity overflow".to_string()))?;
             std::alloc::Layout::array::<u8>(data_capacity)
                 .map_err(|_| ArrowError::CsvError("CSV decoder capacity overflow".to_string()))?;
-            self.data.resize(data_capacity, 0);
+            if self.data.len() < data_capacity {
+                self.data.resize(data_capacity, 0);
+            }
 
             // Try to read a record
             loop {
                 let (result, bytes_read, bytes_written, end_positions) =
                     self.delimiter.read_record(
                         &input[input_offset..],
-                        &mut self.data[self.data_len..],
-                        &mut self.offsets[self.offsets_len..],
+                        &mut self.data[self.data_len..data_capacity],
+                        &mut self.offsets[self.offsets_len..offsets_end],
                     );
 
                 self.current_field += end_positions;
@@ -160,6 +172,12 @@ impl RecordDecoder {
                                 // If the number of fields is less than expected, pad with nulls
                                 let fill_count = self.num_columns - self.current_field;
                                 let fill_value = self.offsets[self.offsets_len - 1];
+                                // The padding consumes no input, so it needs space of its own
+                                offsets_end =
+                                    offsets_capacity.min(offsets_end.saturating_add(fill_count));
+                                if self.offsets.len() < offsets_end {
+                                    self.offsets.resize(offsets_end, 0);
+                                }
                                 self.offsets[self.offsets_len..self.offsets_len + fill_count]
                                     .fill(fill_value);
                                 self.offsets_len += fill_count;
@@ -507,5 +525,86 @@ mod tests {
             err.to_string(),
             "Csv error: CSV record offsets overflowed usize while flushing"
         );
+    }
+
+    /// Decodes `csv` in chunks of `chunk` bytes, and returns the rows with the decoder.
+    fn decode_chunks(
+        csv: &[u8],
+        num_columns: usize,
+        batch_size: usize,
+        chunk: usize,
+        truncated_rows: bool,
+    ) -> (Vec<Vec<String>>, RecordDecoder) {
+        let mut decoder = RecordDecoder::new(Reader::new(), num_columns, truncated_rows);
+        let mut rows = vec![];
+        let mut chunks = csv.chunks(chunk);
+        let mut input: &[u8] = &[];
+        loop {
+            if input.is_empty() {
+                input = chunks.next().unwrap_or_default();
+            }
+            let at_end = input.is_empty();
+            let (_, bytes) = decoder.decode(input, batch_size - decoder.len()).unwrap();
+            input = &input[bytes..];
+            if decoder.len() == batch_size || at_end {
+                let batch = decoder.flush().unwrap();
+                rows.extend(batch.iter().map(|row| {
+                    (0..num_columns)
+                        .map(|i| row.get(i).to_string())
+                        .collect::<Vec<_>>()
+                }));
+            }
+            if at_end {
+                return (rows, decoder);
+            }
+        }
+    }
+
+    #[test]
+    fn test_buffers_grow_with_the_input_not_the_batch_size() {
+        let num_columns = 20_000;
+        let row = |i: usize| {
+            (0..num_columns)
+                .map(|c| (i * num_columns + c).to_string())
+                .collect::<Vec<_>>()
+        };
+        let expected = vec![row(0), row(1)];
+        let csv = expected
+            .iter()
+            .map(|row| row.join(",") + "\n")
+            .collect::<String>();
+
+        for chunk in [8 * 1024, csv.len()] {
+            let (rows, decoder) = decode_chunks(csv.as_bytes(), num_columns, 8192, chunk, false);
+            assert_eq!(rows, expected);
+            // A field takes at least one byte, so the input holds at most `csv.len()` offsets
+            let limit = 2 * csv.len() + 1024;
+            assert!(decoder.offsets.capacity() <= limit, "{chunk}");
+            assert!(decoder.data.capacity() <= limit, "{chunk}");
+        }
+    }
+
+    #[test]
+    fn test_every_chunk_size_returns_the_same_rows() {
+        // Empty fields and one-byte rows need the most offsets for each byte of input
+        let csv = "a,b,c\n,,\n1\n\"x,\"\"y\"\"\n\",,z\n2\n3,4\n,,\n\"\",\"\",\"\"\n5";
+        let expected = [
+            ["a", "b", "c"],
+            ["", "", ""],
+            ["1", "", ""],
+            ["x,\"y\"\n", "", "z"],
+            ["2", "", ""],
+            ["3", "4", ""],
+            ["", "", ""],
+            ["", "", ""],
+            ["5", "", ""],
+        ];
+        for chunk in 1..=csv.len() {
+            for batch_size in [1, 2, 3, 100] {
+                let (rows, decoder) = decode_chunks(csv.as_bytes(), 3, batch_size, chunk, true);
+                assert_eq!(rows, expected, "chunk {chunk}, batch size {batch_size}");
+                assert_eq!(decoder.truncated_row_count(), 4);
+            }
+        }
     }
 }

@@ -22,6 +22,7 @@ Previous line: `spiceai-59.3.2` at `4118f7013`.
 | Type-string nesting depth limited to 64 | `36fc2c9a9` (#34) | `parse_nested_type_past_max_depth` |
 | Dictionary count bounded by page size, or at most one entry for zero-width fixed binary. The dictionary grows as values are decoded. | `ca5de5e07` (#39), zero-width support for [apache/arrow-rs#12683](https://github.com/apache/arrow-rs/pull/12683) | `test_decode_page_bounds_*`, `test_dict_decoder_set_dict_grows_with_decoded_values`, `test_decode_page_bounds_zero_width_dictionary_to_one_value`, `test_fixed_size_binary_zero_length` |
 | JSON reader refuses a fractional number for an integer column instead of truncating it (temporal columns still truncate) | `d978333f3`, forward-port of `4118f7013` on `spiceai-59.3.2` (#40) | `test_integer_column_rejects_fractional_number`, `exact_integer_accepts_only_integers` |
+| CSV reader sizes its buffers by its input, not by the batch size times the number of columns | `RecordDecoder::decode` in `arrow-csv/src/reader/records.rs` | `test_buffers_grow_with_the_input_not_the_batch_size` |
 
 Upstream 60.3.0 rejects a Thrift list longer than the remaining input
 ([apache/arrow-rs#10979](https://github.com/apache/arrow-rs/pull/10979)) but still reserves the
